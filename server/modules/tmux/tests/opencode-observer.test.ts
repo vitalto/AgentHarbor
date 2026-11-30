@@ -25,7 +25,7 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
           handlers.set(key, handle);
           return () => handlers.delete(key);
         },
-        session: { message: { list: () => [user] }, form: { list: () => [] }, permission: { list: () => [] }, status: () => 'idle' },
+        session: { message: { list: () => [user] }, form: { list: () => [{ id: 'current-form', sessionID: 'ses_1', title: 'Questions', fields: [] }] }, permission: { list: () => [] }, status: () => 'idle' },
       },
     };
     await fs.writeFile(path.join(dir, 'request'), '');
@@ -55,6 +55,7 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
     } while (Date.now() < end);
     assert.equal(state.challenge, nonce);
     assert.equal(state.firstSession, 'ses_1');
+    assert.equal(state.dialog?.id, 'current-form', 'a reconnected observer resolves the pending native form from live state');
     assert.equal(state.receipt.id, user.id);
     assert.equal(state.lastUser.digest, state.receipt.digest);
     assert.notEqual(state.draft, state.receipt.digest, 'a file receipt cannot match a manually typed marker');

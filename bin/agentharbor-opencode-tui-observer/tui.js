@@ -105,7 +105,20 @@ export default {
         acceptedSources = sourceKey;
         lastUser = typeof user?.text === 'string' ? { id: user.id, digest: messageDigest(user) } : null;
       }
-      const waiting = scoped && sessionID && (session.form.list(sessionID)?.length || session.permission.list(sessionID)?.length);
+      // The pending lists survive missed creation events and AgentHarbor restarts.
+      const forms = scoped && sessionID ? session.form.list(sessionID) ?? [] : [];
+      const permissions = scoped && sessionID ? session.permission.list(sessionID) ?? [] : [];
+      const waiting = forms.length + permissions.length;
+      let dialog = null;
+      if (waiting === 1) {
+        const request = forms[0] ?? permissions[0];
+        if (request.sessionID === sessionID && typeof request.id === 'string') {
+          dialog = forms.length
+            ? { kind: 'form', id: request.id, title: request.title, fields: request.fields, question: request.metadata?.kind === 'question' }
+            : { kind: 'permission', id: request.id, action: request.action, resources: request.resources, save: request.save };
+          if (Buffer.byteLength(JSON.stringify(dialog)) > 8192) dialog = null;
+        }
+      }
       const status = !scoped ? null : sessionID ? session.status(sessionID) : route.type === 'home' ? 'idle' : null;
       const activity = waiting || (draftDigest === null && (status === 'idle' || status === 'running')) ? 'waiting' : status === 'running' ? 'active'
         : status === 'idle' ? 'idle' : 'unknown';
@@ -113,7 +126,7 @@ export default {
       try { challenge = readFileSync(join(dir, 'request'), 'utf8'); } catch { return; }
       const model = scoped ? context.ui.model.current() : null;
       const state = { generation, paneId, pid: process.pid, cwd: context.location.directory, route: route.type, sessionID,
-        routeEpoch, firstSession, editor: draftDigest === null ? null : { y: focused.y, height: focused.height }, draft: draftDigest, activity, lastUser, receipt, challenge, cursor, turn: sessionID && turn?.sessionID === sessionID ? turn.seq : null,
+        routeEpoch, firstSession, editor: draftDigest === null ? null : { y: focused.y, height: focused.height }, draft: draftDigest, activity, dialog, focused: scoped ? focused?.id ?? null : null, lastUser, receipt, challenge, cursor, turn: sessionID && turn?.sessionID === sessionID ? turn.seq : null,
         model: model ? { providerID: model.providerID, modelID: model.modelID, variant: model.variant ?? null } : null };
       const serialized = JSON.stringify(state);
       if (savedCursor !== cursor) {

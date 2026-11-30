@@ -321,9 +321,9 @@ function ChatInterface({
   }, [viewedSessionId]);
   const chooseTuiOption = useCallback((optionIndex: number, freeText?: string) => {
     if (viewedSessionId) {
-      sendMessage({ type: 'chat.tui-keys', sessionId: viewedSessionId, optionIndex, freeText, codexQuestionId: viewedTui.prompt?.codexQuestionId });
+      sendMessage({ type: 'chat.tui-keys', sessionId: viewedSessionId, optionIndex, freeText, codexQuestionId: viewedTui.prompt?.codexQuestionId, openCodeDialogId: viewedTui.prompt?.openCodeDialogId });
     }
-  }, [sendMessage, viewedSessionId, viewedTui.prompt?.codexQuestionId]);
+  }, [sendMessage, viewedSessionId, viewedTui.prompt?.codexQuestionId, viewedTui.prompt?.openCodeDialogId]);
   const focusCodexQuestions = (questionView: 'open' | 'back') => {
     if (viewedSessionId) sendMessage({ type: 'chat.tui-keys', sessionId: viewedSessionId, questionView });
   };

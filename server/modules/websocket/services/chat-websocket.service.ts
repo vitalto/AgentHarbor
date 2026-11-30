@@ -110,7 +110,7 @@ export type TerminalGateway = {
   /** Attach viewers already subscribed before a different browser or the CLI started this run. */
   attachViewers?(sessionId: string): void;
   /** `freeText` answers a free-text option (AskUserQuestion's "Type something."). */
-  chooseOption(sessionId: string, optionIndex: number, freeText?: string, codexQuestionId?: string): Promise<boolean>;
+  chooseOption(sessionId: string, optionIndex: number, freeText?: string, codexQuestionId?: string, openCodeDialogId?: string): Promise<boolean>;
   /** Opens the native Codex question queue or returns to the composer without answering. */
   focusQuestions?(sessionId: string, open: boolean): Promise<boolean>;
   /** Moves an AskUserQuestion set to its previous or next question (or the review step). */
@@ -597,7 +597,8 @@ async function handleTuiKeys(ws: WebSocket, data: AnyRecord, dependencies: ChatW
     ? await terminal.focusQuestions?.(sessionId, data.questionView === 'open')
     : typeof data.optionIndex === 'number'
     ? await terminal.chooseOption(sessionId, data.optionIndex, typeof data.freeText === 'string' ? data.freeText : undefined,
-      typeof data.codexQuestionId === 'string' ? data.codexQuestionId : undefined)
+      typeof data.codexQuestionId === 'string' ? data.codexQuestionId : undefined,
+      typeof data.openCodeDialogId === 'string' ? data.openCodeDialogId : undefined)
     : data.questionStep === 'previous' || data.questionStep === 'next'
     ? await terminal.switchQuestion(sessionId, data.questionStep)
     : await terminal.sendKeys(

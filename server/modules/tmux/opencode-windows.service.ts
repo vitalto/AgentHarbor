@@ -8,9 +8,12 @@ import { parse, type ParseError } from 'jsonc-parser';
 
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import { findApplicationRoot } from '@/shared/index.js';
+import type { OpenCodePendingDialog } from '@/shared/types.js';
 
 import { releaseOpenCodeAttachments, stageOpenCodeAttachments } from './opencode-attachments.js';
 import { readAgentConfig } from './agent-config.js';
+import { chooseOpenCodeDialog } from './opencode-dialog-control.js';
+import { readOpenCodeDialog } from './opencode-dialog.js';
 import { openCodeTerminalEnvironment, resolveOpenCodeProfile, withOpenCodeTerminalLaunch, type OpenCodeProfile } from './opencode-cli.js';
 import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
 
@@ -22,6 +25,7 @@ type Event = { seq: number; type: string; sessionID: string; data: Record<string
 type Snapshot = {
   generation: string; paneId: string; pid: number; at: number; cwd: string; challenge: string;
   route: string; routeEpoch: number; sessionID: string | null; firstSession: string | null;
+  dialog?: OpenCodePendingDialog | null; focused?: string | null;
   editor: { y: number; height: number } | null; draft: string | null; activity: 'active' | 'idle' | 'waiting' | 'unknown';
   lastUser: { id: string; digest: string } | null;
   receipt: { seq: number; id: string; sessionID: string; digest: string } | null;
@@ -377,8 +381,8 @@ export function createOpenCodeWindows(options: {
       throw Error('OpenCode submission has no confirmed native receipt.');
     });
   }
-  async function observe(h: Holder, after = 0) {
-    const s = await fresh(h, true);
+  async function observe(h: Holder, after = 0, sharePending = true) {
+    const s = await fresh(h, sharePending);
     if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
     let events: Event[] = [];
     if (s.cursor > after) {
@@ -388,6 +392,20 @@ export function createOpenCodeWindows(options: {
     }
     return { ...s, gap: s.cursor > after && (!events.length || events[0].seq > after + 1),
       events: events.filter(e => e.seq > after && e.seq <= s.cursor && e.sessionID === s.sessionID) };
+  }
+  async function dialog(h: Holder, s: Snapshot) {
+    if (s.activity !== 'waiting') return null;
+    if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
+    const { lines } = await tmux.inspectPane(h.pane.paneId);
+    return readOpenCodeDialog(s, lines);
+  }
+  async function chooseDialog(h: Holder, id: string, index: number, text?: string) {
+    return exclusive(h, () => chooseOpenCodeDialog(id, index, text, async (cursor = Number.MAX_SAFE_INTEGER) => {
+      const state = await observe(h, cursor, false);
+      const view = await dialog(h, state);
+      return { state, view };
+    }, async name => { await assertOwned(h); await tmux.sendKeys(h.pane.paneId, [name]); },
+    async value => { await assertOwned(h); await tmux.pasteText(h.pane.paneId, value); }));
   }
   async function abort(h: Holder) {
     return exclusive(h, async () => {
@@ -438,7 +456,7 @@ export function createOpenCodeWindows(options: {
     }
     return [...ids];
   }
-  return { ensure, find, send, observe, abort, close, listAppIds };
+  return { ensure, find, send, observe, dialog, chooseDialog, abort, close, listAppIds };
 }
 
 /** Shared by providers and terminal/websocket callers to serialize input to each owned pane. */

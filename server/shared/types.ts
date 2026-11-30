@@ -1595,3 +1595,24 @@ export type CliPackageMetadata = {
 export type CliApplication = {
   run(argumentsList: string[]): Promise<number>;
 };
+
+// ---------------------------
+//----------------- OPENCODE NATIVE DIALOGS ------------
+/** The bounded request read from the current pane's own pending lists. The tmux driver also verifies its visible screen. */
+export type OpenCodePendingDialog = {
+  id: string;
+  kind: 'permission' | 'form';
+  action?: string;
+  resources?: string[];
+  save?: string[];
+  title?: string;
+  question?: boolean;
+  fields?: Array<{
+    key: string;
+    title: string;
+    description: string;
+    type: string;
+    custom?: boolean;
+    options?: Array<{ value: string; label: string; description?: string }>;
+  }>;
+};
