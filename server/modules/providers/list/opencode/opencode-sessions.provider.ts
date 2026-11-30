@@ -62,9 +62,8 @@ export class OpenCodeSessions implements IProviderSessions {
       const toolRow = `${row.id}:tool:${toolId}`;
       messages.push({ ...tool, id: toolRow, kind: 'tool_use', toolInput: state.input });
       if (state.status === 'completed' || state.status === 'error') {
-        messages.push({ ...tool, id: toolRow + ':result', kind: 'tool_result', toolResult: {
-          content: outputText(state.output ?? state.content ?? state.error), isError: state.status === 'error',
-        } });
+        const result = { content: outputText(state.output ?? state.content ?? state.error), isError: state.status === 'error' };
+        messages.push({ ...tool, id: toolRow + ':result', kind: 'tool_result', ...result, toolResult: result });
       }
     }
     return messages;

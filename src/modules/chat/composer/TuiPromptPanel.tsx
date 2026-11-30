@@ -11,6 +11,7 @@ type TuiPromptPanelProps = {
   autoAnswerAt?: number | null;
   onChoose: (optionIndex: number, freeText?: string) => void;
   onCancel: () => void;
+  onOpenTerminal?: () => void;
   onQuestionStep?: (step: QuestionStep) => void;
   /** Presses one key in the agent's window; answers a dialog the server could not read. */
   onKey?: (key: TuiKey) => void;
@@ -27,7 +28,7 @@ const RAW_KEYS: Array<{ key: TuiKey; label: string }> = [
 ];
 
 /** A dialog the server could not turn into options: the screen as is, and the keys that answer it. */
-function UnreadablePrompt({ prompt, onKey }: { prompt: TuiPrompt; onKey?: (key: TuiKey) => void }) {
+function UnreadablePrompt({ prompt, onKey, onOpenTerminal }: Pick<TuiPromptPanelProps, 'prompt' | 'onKey' | 'onOpenTerminal'>) {
   return (
     <Confirmation approval="pending" className="mb-3" data-testid="tui-prompt">
       <ConfirmationTitle className="flex items-start gap-3">
@@ -37,7 +38,8 @@ function UnreadablePrompt({ prompt, onKey }: { prompt: TuiPrompt; onKey?: (key: 
       <pre className="max-h-72 w-full overflow-auto whitespace-pre rounded-md border bg-muted/50 p-2 font-mono text-xs text-foreground">
         {prompt.body.join('\n')}
       </pre>
-      {onKey && (
+      {prompt.openCodeDialogId && onOpenTerminal && <button type="button" className="rounded-md border px-3 py-1.5" onClick={onOpenTerminal}>Open Shell</button>}
+      {!prompt.openCodeDialogId && onKey && (
         <div className="flex flex-wrap gap-1.5">
           {RAW_KEYS.map(({ key, label }) => (
             <button
@@ -130,7 +132,7 @@ function FreeTextOption({ option, number, onSubmit }: FreeTextOptionProps) {
  * Enter in the real terminal; in a multi-select question that toggles the
  * option, and the confirm row ("Next"/"Submit") moves on.
  */
-export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCancel, onQuestionStep, onKey }: TuiPromptPanelProps) {
+export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCancel, onQuestionStep, onKey, onOpenTerminal }: TuiPromptPanelProps) {
   const context = prompt.body.filter((line) => line !== prompt.question);
   const isMultiSelect = prompt.options.some((option) => typeof option.checked === 'boolean');
   const secondsLeft = useCountdown(prompt.safeguardPause ? autoAnswerAt : null);
@@ -140,7 +142,7 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
     prompt.options.slice(0, index + 1).filter((option) => !option.confirmsSelection).length);
 
   if (prompt.unreadable) {
-    return <UnreadablePrompt prompt={prompt} onKey={onKey} />;
+    return <UnreadablePrompt prompt={prompt} onKey={onKey} onOpenTerminal={onOpenTerminal} />;
   }
 
   return (
@@ -181,7 +183,7 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
             return (
               <FreeTextOption
                 // A question set reuses the slot for every question; a new question must start with an empty field.
-                key={`${prompt.body.join('\n')}-${index}`}
+                key={`${prompt.openCodeDialogId ?? prompt.body.join('\n')}-${index}`}
                 option={option}
                 number={optionNumbers[index]}
                 onSubmit={(freeText) => onChoose(index, freeText)}
@@ -245,9 +247,11 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
             </button>
           </>
         )}
-        <button type="button" onClick={onCancel} className="ml-auto text-xs text-muted-foreground hover:text-foreground">
-          Cancel (Esc)
-        </button>
+        {prompt.openCodeDialogId ? onOpenTerminal && (
+          <button type="button" onClick={onOpenTerminal} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Open Shell</button>
+        ) : (
+          <button type="button" onClick={onCancel} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Cancel (Esc)</button>
+        )}
       </div>
     </Confirmation>
   );

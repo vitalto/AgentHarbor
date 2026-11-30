@@ -109,8 +109,25 @@ async function emitHistory(holder: Holder, userId: string | undefined, send: (ms
   }
 }
 
-const watches = new Map<string, { viewers: Set<Viewer>; stream: Stream; holder: Holder | null }>();
+const watches = new Map<string, { viewers: Set<Viewer>; stream: Stream; holder: Holder | null; dialogFrame?: string }>();
 const running = new Set<string>();
+
+function publishDialog(id: string, prompt: NonNullable<Awaited<ReturnType<typeof openCodeWindows.dialog>>>['prompt'] | null) {
+  const watch = watches.get(id);
+  if (!watch) return;
+  const frame = JSON.stringify(prompt ? { kind: 'tui_prompt', sessionId: id, prompt } : { kind: 'tui_prompt_cleared', sessionId: id });
+  if (watch.dialogFrame === frame) return;
+  watch.dialogFrame = frame;
+  for (const viewer of watch.viewers) if (viewer.readyState === 1) viewer.send(frame);
+}
+
+async function observeDialog(holder: Holder, state: Observation) {
+  if (!watches.has(holder.appId)) return;
+  const view = state.activity === 'waiting' ? await openCodeWindows.dialog(holder, state) : null;
+  const prompt = view?.prompt;
+  // A native text field focused from Shell belongs to that editor until the user finishes it.
+  publishDialog(holder.appId, view?.editing && prompt ? { ...prompt, unreadable: true, options: [] } : prompt ?? null);
+}
 
 async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watches.get>>) {
   const emit = (message: NormalizedMessage) => {
@@ -130,6 +147,7 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
         if (!holder.sessionId && snapshot.firstSession && snapshot.receipt?.sessionID === snapshot.firstSession) {
           watch.holder = await getWindow(id, false);
         }
+        if (!running.has(id) && watches.get(id) === watch) await observeDialog(holder, snapshot);
         const wasBusy = watch.stream.activity === 'active' || watch.stream.activity === 'waiting';
         if (changed || snapshot.gap) {
           const previousActivity = watch.stream.activity;
@@ -154,13 +172,16 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
           emit(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: failed ? 1 : 0, aborted }));
           watch.stream.rows.clear();
         }
-      } else if (watch.stream.activity && watch.stream.activity !== 'idle') {
+      } else if (!watch.holder && !running.has(id)) {
+        publishDialog(id, null);
+        if (!watch.stream.activity || watch.stream.activity === 'idle') { await delay(1500); continue; }
         emit(createNormalizedMessage({ provider: 'opencode', kind: 'status', sessionId: id, text: 'idle', canInterrupt: false }));
         watch.stream = state();
         watch.stream.activity = 'idle';
       }
     } catch {
       watch.holder = null;
+      if (!running.has(id) && watches.get(id) === watch) publishDialog(id, null);
       if (watch.stream.activity !== 'unknown') emit(createNormalizedMessage({ kind: 'status', provider: 'opencode', sessionId: id, text: 'unknown', canInterrupt: false }));
       watch.stream.activity = 'unknown';
     }
@@ -171,7 +192,7 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
 function resumeWatching(holder: Holder, cursor: number) {
   const prior = watches.get(holder.appId);
   if (!prior) return;
-  const next = { viewers: prior.viewers, holder, stream: state(holder.generation, cursor) };
+  const next = { viewers: prior.viewers, dialogFrame: prior.dialogFrame, holder, stream: state(holder.generation, cursor) };
   next.stream.activity = 'idle';
   watches.set(holder.appId, next);
   void watchLoop(holder.appId, next);
@@ -179,6 +200,12 @@ function resumeWatching(holder: Holder, cursor: number) {
 
 /** Server and Shell gateway use the owned native pane for Terminal, reconnect observations and verified input. */
 export const openCodeTerminal = {
+  async chooseDialog(id: string, request: string, index: number, text?: string) {
+    try {
+      const holder = await getWindow(id, false);
+      return !!holder && await openCodeWindows.chooseDialog(holder, request, index, text);
+    } catch { return false; }
+  },
   async waitForInput(id: string, signal: AbortSignal) {
     signal.throwIfAborted();
     const holder = (await getWindow(id, true))!;
@@ -187,7 +214,7 @@ export const openCodeTerminal = {
       signal.throwIfAborted();
       const native = await openCodeWindows.observe(holder, Number.MAX_SAFE_INTEGER);
       signal.throwIfAborted();
-      if (native.draft !== null && native.draft !== openCodeInputDigest('')) throw Error('OpenCode has a manual draft.');
+      if (!native.dialog && native.draft !== null && native.draft !== openCodeInputDigest('')) throw Error('OpenCode has a manual draft.');
       if (native.activity === 'idle') {
         if (native.draft === null) throw Error('OpenCode composer is not focused.');
         return { holder, waited };
@@ -233,6 +260,7 @@ export const openCodeTerminal = {
       void watchLoop(id, watch);
     } else {
       watch.viewers.add(viewer);
+      if (viewer.readyState === 1 && watch.dialogFrame) viewer.send(watch.dialogFrame);
       if (!running.has(id) && watch.stream.activity !== 'idle' && viewer.readyState === 1) {
         for (const row of watch.stream.rows.values()) viewer.send(JSON.stringify(row));
       }
@@ -285,6 +313,7 @@ export const openCodeRuntime: IProviderRuntime = {
       await emitHistory(holder, receipt.messageId, send);
       for (;;) {
         const snapshot = await openCodeWindows.observe(holder, stream.cursor);
+        await observeDialog(holder, snapshot);
         if (snapshot.gap && snapshot.lastUser?.id !== receipt.messageId) {
           await emitHistory(holder, receipt.messageId, send);
           resumeWatching(holder, 0);
@@ -306,6 +335,7 @@ export const openCodeRuntime: IProviderRuntime = {
         await delay(130);
       }
     } catch (error) {
+      publishDialog(id, null);
       send(createNormalizedMessage({ provider: 'opencode', kind: 'error', sessionId: id,
         content: error instanceof Error ? error.message : 'OpenCode input or observation failed.' }));
       throw error;

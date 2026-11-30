@@ -151,7 +151,9 @@ const chatGateway: ChatWebSocketDependencies = {
             openCodeTerminal.unwatch(socket);
         },
         focusQuestions: async (sessionId, open) => isCodexSession(sessionId) && codexMonitor.focusQuestions(sessionId, open),
-        chooseOption: (sessionId, optionIndex, freeText, codexQuestionId) => isCodexSession(sessionId)
+        chooseOption: (sessionId, optionIndex, freeText, codexQuestionId, openCodeDialogId) => openCodeDialogId
+          ? isOpenCodeSession(sessionId) ? openCodeTerminal.chooseDialog(sessionId, openCodeDialogId, optionIndex, freeText) : Promise.resolve(false)
+          : isCodexSession(sessionId)
           ? codexMonitor.chooseOption(sessionId, optionIndex, codexQuestionId)
           : codexQuestionId || isOpenCodeSession(sessionId) ? Promise.resolve(false) : sessionMonitor.chooseOption(sessionId, optionIndex, freeText),
         switchQuestion: async (sessionId, step) => !isOpenCodeSession(sessionId) && !isCodexSession(sessionId) && sessionMonitor.switchQuestion(sessionId, step),

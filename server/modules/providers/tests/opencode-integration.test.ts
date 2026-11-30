@@ -26,6 +26,8 @@ test('OpenCode registry normalizes native v2 user, text and tool rows to stable 
   ]);
   assert.equal(rows[1].toolName, 'read');
   assert.equal(rows[2].toolResult?.content, 'hello');
+  assert.equal(rows[2].content, 'hello', 'the Chat transcript reads the normalized result body');
+  assert.equal(rows[2].isError, false);
   assert.equal(sessions.normalizeMessage({ id: 'u', type: 'user', data: { text: 'hello', files: [{ name: 'image.png', data: 'secretbytes' }] } }, 'app')[0].content, 'hello');
   assert.ok(!JSON.stringify(sessions.normalizeMessage({ id: 'u', type: 'user', data: { files: [{ name: 'image.png', data: 'secretbytes' }] } }, 'app')).includes('secretbytes'));
 });

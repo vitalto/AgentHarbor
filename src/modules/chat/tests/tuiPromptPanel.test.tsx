@@ -29,6 +29,23 @@ test('each TUI option is a button that reports its index', () => {
   assert.deepEqual(onChoose.mock.calls, [[2]]);
 });
 
+test('an unreadable OpenCode prompt opens its Shell without exposing unverified keys', () => {
+  const onOpenTerminal = vi.fn();
+  render(<TuiPromptPanel prompt={{ ...bashPermission, openCodeDialogId: 'native', unreadable: true }} onKey={vi.fn()} onOpenTerminal={onOpenTerminal} onChoose={vi.fn()} onCancel={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Open Shell' }));
+  assert.equal(onOpenTerminal.mock.calls.length, 1);
+  assert.equal(screen.queryByRole('button', { name: 'Enter' }), null);
+});
+
+test('a replaced native question with the same wording clears the previous typed answer', () => {
+  const input = { ...bashPermission, options: [{ label: 'Custom', freeText: true, selected: true, detail: null }] };
+  const panel = (id: string) => <TuiPromptPanel prompt={{ ...input, openCodeDialogId: id }} onChoose={vi.fn()} onCancel={vi.fn()} />;
+  const { rerender } = render(panel('old'));
+  fireEvent.change(screen.getByPlaceholderText('Custom'), { target: { value: 'answer for old form' } });
+  rerender(panel('new'));
+  assert.equal((screen.getByPlaceholderText('Custom') as HTMLInputElement).value, '');
+});
+
 test('cancel sends Esc through its own callback', () => {
   const onCancel = vi.fn();
   render(<TuiPromptPanel prompt={bashPermission} onChoose={vi.fn()} onCancel={onCancel} />);

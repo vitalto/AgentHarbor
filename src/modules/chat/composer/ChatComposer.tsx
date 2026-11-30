@@ -245,6 +245,7 @@ export default function ChatComposer({
             onCancel={() => onTuiKey('Escape')}
             onQuestionStep={onTuiQuestionStep}
             onKey={onTuiKey}
+            onOpenTerminal={onOpenTerminal}
           />
         </div>
       )}
