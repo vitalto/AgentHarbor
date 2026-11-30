@@ -157,7 +157,13 @@ export function useChatRealtimeHandlers({
             for (const id of msg.submittedInputIds) if (typeof id === 'string') sessionStore.acknowledgeInput(sid, id);
           }
 
-          if (msg.isProcessing) {
+          const nativeActivity = msg.activity;
+          if (nativeActivity === 'active' || nativeActivity === 'waiting' || nativeActivity === 'unknown') {
+            onSessionProcessing?.(sid, {
+              statusText: nativeActivity,
+              canInterrupt: nativeActivity === 'active' && msg.canInterrupt === true,
+            });
+          } else if (msg.isProcessing) {
             onSessionProcessing?.(sid);
           } else if (!getSessionActivity?.(sid)?.terminalOnly) {
             // Idle ack: ignore it if a newer request started after the
@@ -434,6 +440,8 @@ export function useChatRealtimeHandlers({
             if (sid === activeViewSessionId) {
               setTokenBudget(msg.tokenBudget as Record<string, unknown>);
             }
+          } else if (msg.provider === 'opencode' && msg.text === 'idle' && sid) {
+            onSessionIdle?.(sid);
           } else if (msg.text && sid) {
             onSessionProcessing?.(sid, {
               statusText: msg.text as string,

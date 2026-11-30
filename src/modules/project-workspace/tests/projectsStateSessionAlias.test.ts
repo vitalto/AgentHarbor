@@ -189,3 +189,21 @@ test('an upsert for a session that is already canonical does not renavigate', as
   assert.equal(result.current.selectedSession?.id, APP_SESSION_ID);
   assert.deepEqual(navigate.mock.calls, []);
 });
+
+test('an archive delta removes both session spellings and preserves the other project sessions', async () => {
+  respondWith([buildProject([
+    { id: PROVIDER_SESSION_ID, summary: 'indexed from OpenCode' } as ProjectSession,
+    { id: 'keep', summary: 'leave visible' } as ProjectSession,
+  ])]);
+  const { result } = await renderProjectsState(vi.fn(), PROVIDER_SESSION_ID);
+  await waitFor(() => assert.equal(result.current.projects[0]?.sessions?.length, 2));
+
+  act(() => emit({
+    kind: 'session_archived',
+    provider: 'opencode',
+    sessionId: APP_SESSION_ID,
+    providerSessionId: PROVIDER_SESSION_ID,
+  }));
+  assert.deepEqual(result.current.projects[0]?.sessions?.map(({ id }) => id), ['keep']);
+  assert.equal(result.current.projects[0]?.sessionMeta?.total, 1);
+});

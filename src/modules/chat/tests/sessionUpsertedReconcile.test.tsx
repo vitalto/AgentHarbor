@@ -40,6 +40,13 @@ const renderHandlers = () => {
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
     getSessionActivity: (sessionId) => activityBySession.get(sessionId),
+    onSessionProcessing: (sessionId, snapshot) => {
+      if (sessionId) activityBySession.set(sessionId, {
+        statusText: snapshot?.statusText ?? null,
+        canInterrupt: snapshot?.canInterrupt ?? true,
+        startedAt: 0,
+      });
+    },
     onSessionIdle: (sessionId) => { if (sessionId) idled.push(sessionId); },
     requestLatestMessages: async (sessionId) => { syncs.push(sessionId); },
     sessionStore: {
@@ -69,6 +76,20 @@ test('a registry-only idle acknowledgement preserves a running terminal turn aft
   activityBySession.delete('viewed-session');
   dispatch(ack);
   assert.deepEqual(idled, ['viewed-session']);
+});
+
+test.each(['waiting', 'unknown'])('an OpenCode %s subscription cannot be interrupted', (activity) => {
+  const { dispatch, activityBySession, idled } = renderHandlers();
+  dispatch({
+    kind: 'chat_subscribed',
+    sessionId: 'viewed-session',
+    isProcessing: activity === 'waiting',
+    activity,
+    canInterrupt: false,
+  });
+  assert.equal(activityBySession.get('viewed-session')?.statusText, activity);
+  assert.equal(activityBySession.get('viewed-session')?.canInterrupt, false);
+  assert.deepEqual(idled, []);
 });
 
 const upserted = (sessionId: string): ServerEvent => ({

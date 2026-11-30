@@ -88,6 +88,8 @@ PATHS
   assert.equal((await searchConversations('late commit')).totalMatches, 1);
   // A removed workspace is still eligible for app-only deletion.
   await rmdir(alpha);
+  assert.deepEqual((await sessionsService.fetchHistory('ses_alpha', { limit: 1 })).messages, first.messages);
+  assert.equal((await providerTokenUsageService.getSessionTokenUsage('ses_alpha')).inputTokens, 17);
   await sessionsService.deleteOrArchiveSessionById('ses_alpha', { force: true });
   closeConnection(); await initializeDatabase();
   await openCodeSynchronizer.scan(profile);

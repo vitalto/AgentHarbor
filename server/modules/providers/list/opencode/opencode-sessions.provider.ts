@@ -8,10 +8,16 @@ import { AppError, readObjectRecord, sliceTailPage } from '@/shared/utils.js';
 const record = (value: unknown) => readObjectRecord(value) ?? {};
 
 /** Resolves the selected cwd and checks the stored source before reading or resuming a native ID. */
-export async function openCodeProfileFor(appId: string, cwd?: string) {
-  const profile = await resolveOpenCodeProfile({ cwd });
-  if (!profile) throw new AppError('OpenCode CLI is unavailable.', { code: 'OPENCODE_UNAVAILABLE', statusCode: 503 });
+export async function openCodeProfileFor(
+  appId: string,
+  cwd?: string,
+  { readOnly = false }: { readOnly?: boolean } = {},
+) {
   const expected = openCodeDb.databaseFor(appId);
+  // A registered transcript remains readable after its working directory is removed.
+  const profile = await resolveOpenCodeProfile({ cwd })
+    ?? (readOnly && expected && cwd ? await resolveOpenCodeProfile() : null);
+  if (!profile) throw new AppError('OpenCode CLI is unavailable.', { code: 'OPENCODE_UNAVAILABLE', statusCode: 503 });
   if (expected && expected !== profile.toLocalPath(profile.paths.database)) {
     throw new AppError('This conversation belongs to a different OpenCode database.', { code: 'OPENCODE_SOURCE_CHANGED', statusCode: 409 });
   }
@@ -65,7 +71,7 @@ export class OpenCodeSessions implements IProviderSessions {
   }
 
   async fetchHistory(sessionId: string, options: FetchHistoryOptions & { fromUserId?: string } = {}) {
-    const profile = await openCodeProfileFor(sessionId, options.projectPath);
+    const profile = await openCodeProfileFor(sessionId, options.projectPath, { readOnly: true });
     const store = createOpenCodeSessionStore(profile);
     const messages: NormalizedMessage[] = [];
     let after: { seq: number; id: string } | undefined;

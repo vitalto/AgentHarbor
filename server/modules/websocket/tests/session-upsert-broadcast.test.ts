@@ -136,3 +136,20 @@ test('a closed socket is skipped', async () => {
     assert.deepEqual(closing.frames, []);
   });
 });
+
+test('the watcher removes a natively archived OpenCode row from live sidebars', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-opencode', 'opencode', '/workspace/demo');
+    sessionsDb.assignProviderSessionId('app-opencode', 'native-opencode');
+    sessionsDb.updateSessionIsArchived('app-opencode', true);
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+
+    await broadcastSessionUpsertedBatch(['native-opencode']);
+
+    assert.equal(connection.frames.length, 1);
+    assert.equal(connection.frames[0].kind, 'session_archived');
+    assert.equal(connection.frames[0].sessionId, 'app-opencode');
+    assert.equal(connection.frames[0].providerSessionId, 'native-opencode');
+  });
+});

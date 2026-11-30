@@ -5,6 +5,14 @@ import { generateDisplayName } from '@/modules/projects/index.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
 
+type OpenCodeSessionArchivedEvent = {
+  kind: 'session_archived';
+  sessionId: string;
+  providerSessionId: string | null;
+  provider: 'opencode';
+  timestamp: string;
+};
+
 /**
  * The single producer of the `session_upserted` delta.
  *
@@ -20,15 +28,24 @@ import type { SessionUpsertedEvent } from '@/shared/types.js';
  */
 async function buildSessionUpsertedEvent(
   sessionIdOrProviderSessionId: string,
-): Promise<SessionUpsertedEvent | null> {
+  { announceArchives = false }: { announceArchives?: boolean } = {},
+): Promise<SessionUpsertedEvent | OpenCodeSessionArchivedEvent | null> {
   // Resolving by provider id first covers the watcher, which only ever sees
   // the id written in the transcript. For a row where the two ids are equal
   // — legacy rows, and any session indexed from disk before its mapping
   // existed — both lookups land on the same row anyway.
   const row = sessionsDb.getSessionByProviderSessionId(sessionIdOrProviderSessionId)
     ?? sessionsDb.getSessionById(sessionIdOrProviderSessionId);
-  if (!row || row.isArchived) {
-    return null;
+  if (!row) return null;
+  if (row.isArchived) {
+    if (!announceArchives || row.provider !== 'opencode') return null;
+    return {
+      kind: 'session_archived',
+      sessionId: row.session_id,
+      providerSessionId: row.provider_session_id ?? null,
+      provider: 'opencode',
+      timestamp: new Date().toISOString(),
+    };
   }
 
   const projectPath = row.project_path;
@@ -95,7 +112,7 @@ export async function broadcastSessionUpsertedBatch(
 ): Promise<void> {
   const payloads: string[] = [];
   for (const sessionId of sessionIds) {
-    const event = await buildSessionUpsertedEvent(sessionId);
+    const event = await buildSessionUpsertedEvent(sessionId, { announceArchives: true });
     if (event) {
       payloads.push(JSON.stringify(event));
     }

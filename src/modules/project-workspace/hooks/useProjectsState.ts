@@ -695,6 +695,18 @@ export function useProjectsState({
         markSessionAttention(eventSessionId);
       }
 
+      if (event.kind === 'session_archived' && eventSessionId) {
+        const nativeId = typeof event.providerSessionId === 'string' ? event.providerSessionId : null;
+        setProjects((previous) => {
+          const next = previous.map((project) => {
+            const updated = removeSessionFromProject(project, eventSessionId);
+            return nativeId && nativeId !== eventSessionId ? removeSessionFromProject(updated, nativeId) : updated;
+          });
+          return next.some((project, index) => project !== previous[index]) ? next : previous;
+        });
+        return;
+      }
+
       if (event.kind !== 'session_upserted') {
         return;
       }

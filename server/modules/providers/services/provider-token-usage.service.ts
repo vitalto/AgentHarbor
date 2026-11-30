@@ -249,7 +249,7 @@ export function createProviderTokenUsageService(
       if (session.provider === 'opencode') {
         let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, reasoning = 0;
         if (session.provider_session_id) {
-          const profile = await openCodeProfileFor(sessionId, session.project_path ?? undefined);
+          const profile = await openCodeProfileFor(sessionId, session.project_path ?? undefined, { readOnly: true });
           const result = await createOpenCodeSessionStore(profile).readSession(session.provider_session_id);
           if (!result.ok || !result.value) throw new AppError('OpenCode usage is unavailable.', { code: 'OPENCODE_USAGE_UNAVAILABLE', statusCode: 503 });
           ({ input, output, cacheRead, cacheWrite, reasoning } = result.value.tokens);
