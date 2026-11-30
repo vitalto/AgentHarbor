@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +28,7 @@ const socket = 'ah-opencode-smoke-' + randomUUID();
 const tempDirectory = resolve(tmpdir());
 const profilePrefix = 'ah-opencode-smoke-';
 const root = mkdtempSync(join(tempDirectory, profilePrefix));
+const canonicalRoot = realpathSync(root);
 const profileScript = join(root, 'profile.sh');
 const workspace = join(root, 'workspace');
 const dbFile = join(root, 'data', 'opencode', 'opencode.db');
@@ -611,13 +612,12 @@ async function closeModelListener() {
 }
 
 async function removeProfile() {
-  if (!existsSync(root)) return;
-  const resolvedRoot = realpathSync(root);
-  assert.equal(dirname(resolvedRoot), realpathSync(tempDirectory));
-  assert.ok(basename(resolvedRoot).startsWith(profilePrefix));
   for (let attempt = 0; ; attempt++) {
+    const entry = lstatSync(root, { throwIfNoEntry: false });
+    if (!entry) return;
+    assert.ok(entry.isDirectory() && realpathSync(root) === canonicalRoot, 'Smoke profile path was substituted');
     try {
-      rmSync(resolvedRoot, { recursive: true });
+      rmSync(root, { recursive: true });
       break;
     } catch (error) {
       if (attempt >= 20 || !['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'].includes(error.code)) throw error;
