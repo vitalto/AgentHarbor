@@ -95,6 +95,8 @@ const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
 
+const EMPTY_FILES: File[] = [];
+
 const sameSelectedFiles = (previous: File[], current: File[]) =>
   previous.length === current.length && previous.every((file, index) => file === current[index]);
 
@@ -226,7 +228,6 @@ export function useChatComposerState({
     };
   });
   const input = inputState.value;
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [fileErrors, setFileErrors] = useState<Map<string, string>>(new Map());
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
@@ -251,6 +252,21 @@ export function useChatComposerState({
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
   const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  // Keep browser File objects in their originating session (or provider/project for an unsent chat).
+  const fileScope = sessionKey ?? JSON.stringify([provider, selectedProjectId]);
+  const [filesByScope, setFilesByScope] = useState(() => new Map<string, File[]>());
+  const attachedFiles = filesByScope.get(fileScope) ?? EMPTY_FILES;
+  const setAttachedFiles = useCallback<Dispatch<SetStateAction<File[]>>>(next => {
+    setFilesByScope(previous => {
+      const current = previous.get(fileScope) ?? EMPTY_FILES;
+      const files = typeof next === 'function' ? next(current) : next;
+      if (files === current || (!files.length && !current.length)) return previous;
+      const updated = new Map(previous);
+      if (files.length) updated.set(fileScope, files);
+      else updated.delete(fileScope);
+      return updated;
+    });
+  }, [fileScope]);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
   // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
@@ -319,7 +335,7 @@ export function useChatComposerState({
     attempt.restored = true;
     replaceComposerText(attempt.content);
     setAttachedFiles(attempt.files);
-  }, [attachedFiles, replaceComposerText]);
+  }, [attachedFiles, replaceComposerText, setAttachedFiles]);
 
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: replaceComposerText,
@@ -626,7 +642,7 @@ export function useChatComposerState({
     if (validFiles.length > 0) {
       setAttachedFiles((previous) => [...previous, ...validFiles].slice(0, MAX_ATTACHMENT_COUNT));
     }
-  }, []);
+  }, [setAttachedFiles]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -964,6 +980,11 @@ export function useChatComposerState({
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
+      if (draftScopeRef.current !== draftScope && sessionKeyRef.current !== targetSessionId) {
+        setAttachedFiles([]);
+        if (draftScope && readDraftText(draftScope) === currentInput) writeDraftText(draftScope, '');
+        return;
+      }
       setInput('');
       inputValueRef.current = '';
       resetCommandMenuState();
@@ -981,6 +1002,8 @@ export function useChatComposerState({
     },
     [
       selectedSession,
+      draftScope,
+      setAttachedFiles,
       attachedFiles,
       buildSendOptions,
       currentSessionId,
@@ -1067,7 +1090,7 @@ export function useChatComposerState({
     inputValueRef.current = queuedDraft.content;
     setAttachedFiles(queuedDraft.attachments);
     textareaRef.current?.focus();
-  }, [queuedDraft]);
+  }, [queuedDraft, setAttachedFiles, setInput]);
 
   const deleteQueuedDraft = useCallback(() => {
     setQueuedDraft(null);

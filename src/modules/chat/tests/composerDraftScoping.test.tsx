@@ -68,6 +68,7 @@ const renderComposer = (selectedSession: ProjectSession | null, options: Partial
     setIsUserScrolledUp: () => undefined,
     setPendingPermissionRequests: () => undefined,
     ...options,
+    ...(session?.provider && { provider: session.provider }),
   }),
   { initialProps: { session: selectedSession } },
 );
@@ -207,4 +208,30 @@ test('a late native acknowledgement clears only the unchanged restored OpenCode 
   assert.deepEqual(view.result.current.attachedFiles, [file]);
   await act(async () => view.result.current.settleAttachmentInput('session-a', clientMessageId, true));
   assert.deepEqual(view.result.current.attachedFiles, []);
+});
+
+test('switching after an OpenCode refusal never sends A files from composer B', async () => {
+  const send = vi.fn();
+  const view = renderComposer({ id: 'session-a' }, { provider: 'opencode', sendMessage: send });
+  const aFile = new File(['secret A'], 'note.txt');
+  await act(async () => {
+    view.result.current.setInput('session A text');
+    view.result.current.setAttachedFiles([aFile]);
+  });
+  const submit = () => view.result.current.handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>);
+  await act(submit);
+  await act(async () => view.result.current.settleAttachmentInput('session-a', send.mock.calls.at(-1)![0].clientMessageId, false));
+  assert.deepEqual(view.result.current.attachedFiles, [aFile]);
+  await act(async () => view.rerender({ session: { id: 'session-b', provider: 'codex' } }));
+  assert.equal(view.result.current.input, '');
+  await act(async () => view.result.current.setInput('session B text'));
+  await act(submit);
+  const sentToB = send.mock.calls.at(-1)![0];
+  assert.equal(sentToB.sessionId, 'session-b');
+  assert.equal(sentToB.content, 'session B text');
+  assert.deepEqual(sentToB.options.attachments, []);
+  await act(async () => view.rerender({ session: { id: 'session-a' } }));
+  assert.deepEqual(view.result.current.attachedFiles, [aFile]);
+  await act(submit);
+  assert.equal(send.mock.calls.at(-1)![0].clientMessageId, send.mock.calls[0][0].clientMessageId);
 });
