@@ -68,6 +68,25 @@ async function fixture(t: TestContext) {
   return { env, workspacePath, userConfig, home, write, native, execNative, warm, profile };
 }
 
+test('the OpenCode catalog retries a failed first native model query', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'open-code-model-cold-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const cli = path.join(root, 'opencode');
+  await writeFile(cli, `#!/bin/sh
+case "$*" in
+  'debug paths') printf 'data %s\\nconfig %s\\ndb %s/native.db\\n' "$MODEL_FIXTURE_ROOT" "$MODEL_FIXTURE_ROOT" "$MODEL_FIXTURE_ROOT" ;;
+  '--standalone models')
+    if mkdir "$MODEL_FIXTURE_ROOT/first-attempt" 2>/dev/null; then exit 1; fi
+    printf 'loopback/available\\n' ;;
+  'service status') printf 'stopped\\n' ;;
+  *) printf '[]\\n' ;;
+esac
+`, { mode: 0o700 });
+  const provider = new OpenCodeProviderModels({ ...process.env, AH_OPENCODE_CMD: cli, MODEL_FIXTURE_ROOT: root });
+  const catalog = await provider.getSupportedModels({ workspacePath: root });
+  assert.deepEqual(catalog.OPTIONS.map(model => model.value), ['loopback/available']);
+});
+
 test('OpenCode projects installed native model IDs, per-model variants and capabilities without credential values', nativeTest, async (t) => {
   const { env, workspacePath, userConfig, write, native } = await fixture(t);
   const model = 'harbor-local/mock';

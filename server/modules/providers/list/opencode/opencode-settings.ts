@@ -147,10 +147,9 @@ function modelIds(raw: string | null): string[] {
 async function readNativeModelIds(profile: OpenCodeProfile, cwd: string): Promise<string[] | null> {
   const command = ['--standalone', 'models'];
   const raw = await runNative(profile, cwd, command);
-  if (raw === null) return null;
   const ids = modelIds(raw);
   if (ids.length) return ids;
-  // A fresh native server can return an empty initial snapshot before its providers settle.
+  // Cold native startup can return an empty snapshot or fail its first query.
   const retry = await runNative(profile, cwd, command);
   return retry === null ? null : modelIds(retry);
 }
