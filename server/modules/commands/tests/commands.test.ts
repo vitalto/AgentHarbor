@@ -7,7 +7,6 @@ import test from 'node:test';
 import express from 'express';
 
 import { WORKSPACES_ROOT } from '../../../shared/utils.js';
-
 import { createCommandsRouter } from '../commands.routes.js';
 
 const openCodeWorkspace = path.resolve(WORKSPACES_ROOT, 'opencode-commands-test');
