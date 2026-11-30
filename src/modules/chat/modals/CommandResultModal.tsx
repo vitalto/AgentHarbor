@@ -202,7 +202,9 @@ function HelpContent({ data }: { data: HelpCommandData }) {
           </div>
           <div className="space-y-2 text-sm text-muted-foreground">
             <p><code className="text-foreground">/command arg1 arg2</code></p>
-            {data.provider === 'codex' ? (
+            {data.provider === 'opencode' ? (
+              <p>Open Shell to use native OpenCode commands.</p>
+            ) : data.provider === 'codex' ? (
               <p><code className="text-foreground">$skill-name</code></p>
             ) : (
               <>

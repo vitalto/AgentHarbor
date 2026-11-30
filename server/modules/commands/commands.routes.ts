@@ -4,7 +4,8 @@ import path from "path";
 import express from "express";
 
 import { parseFrontMatter } from "../../shared/frontmatter.js";
-import { getClaudeConfigDir } from "../../shared/utils.js";
+import type { LLMProvider } from "../../shared/types.js";
+import { AppError, getClaudeConfigDir, validateWorkspacePath } from "../../shared/utils.js";
 
 type CommandsRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
@@ -28,20 +29,19 @@ const providerModelsService = dependencies.models;
 const process = dependencies.runtime;
 const router = express.Router();
 
-const MODEL_PROVIDERS = ["claude", "codex"];
-
 const MODEL_PROVIDER_LABELS = {
   claude: "Claude",
   codex: "Codex",
-};
+  opencode: "OpenCode",
+} satisfies Record<LLMProvider, string>;
 
-const readModelProvider = (value) => {
+const readModelProvider = (value: unknown): LLMProvider => {
   if (typeof value !== "string") {
     return "claude";
   }
 
   const normalized = value.trim().toLowerCase();
-  return MODEL_PROVIDERS.includes(normalized) ? normalized : "claude";
+  return Object.hasOwn(MODEL_PROVIDER_LABELS, normalized) ? normalized as LLMProvider : "claude";
 };
 
 /**
@@ -61,7 +61,20 @@ const resolveCommandModel = async (modelsService, provider, context) => {
 
 const executeModelsCommand = async (args, context, modelsService) => {
   const currentProvider = readModelProvider(context?.provider);
-  const catalog = await modelsService.getProviderModels(currentProvider);
+  const projectPath = currentProvider === "opencode" && typeof context?.projectPath === "string"
+    ? context.projectPath.trim()
+    : "";
+  let catalogOptions;
+  if (projectPath) {
+    const workspace = await validateWorkspacePath(projectPath);
+    if (!workspace.valid || !workspace.resolvedPath) {
+      throw new AppError(workspace.error || "Invalid workspace path.", {
+        code: "INVALID_WORKSPACE_PATH", statusCode: 400,
+      });
+    }
+    catalogOptions = { workspacePath: workspace.resolvedPath };
+  }
+  const catalog = await modelsService.getProviderModels(currentProvider, catalogOptions);
   const currentModel = await resolveCommandModel(modelsService, currentProvider, context);
   const lastReply = await modelsService.readLastReply(currentProvider, context?.sessionId);
   const answeringModel = lastReply.model;
@@ -172,7 +185,7 @@ async function scanCommandsDirectory(dir, baseDir, namespace) {
 /**
  * Built-in commands that are always available
  */
-const instructionFileName = (provider: string) => provider === "codex" ? "AGENTS.md" : "CLAUDE.md";
+const instructionFileName = (provider: LLMProvider) => provider === "claude" ? "CLAUDE.md" : "AGENTS.md";
 const getBuiltInCommands = (provider: string) => [
   {
     name: "/help",
@@ -220,6 +233,10 @@ const builtInHandlers = {
   "/help": async (args, context) => {
     const provider = readModelProvider(context?.provider);
     const builtInCommands = getBuiltInCommands(provider);
+    const nativeHelp = {
+      codex: "## Skills\n\nMention a skill with `$skill-name` in the composer.",
+      opencode: "## Native commands\n\nOpen Shell to use OpenCode commands.",
+    };
     const helpText = `# ${MODEL_PROVIDER_LABELS[provider]} Commands
 
 ## Built-in Commands
@@ -232,7 +249,7 @@ ${cmd.description}
   )
   .join("\n")}
 
-${provider === "codex" ? "## Skills\n\nMention a skill with `$skill-name` in the composer." : `## Custom Commands
+${provider === "claude" ? `## Custom Commands
 
 Custom commands can be created in:
 - Project: \`.claude/commands/\` (project-specific)
@@ -248,7 +265,7 @@ Custom commands can be created in:
 
 \`\`\`markdown
 /mycommand arg1 arg2
-\`\`\``}
+\`\`\`` : nativeHelp[provider]}
 `;
 
     return {
@@ -459,7 +476,7 @@ router.post("/list", async (req, res) => {
     const { projectPath } = req.body;
     const provider = readModelProvider(req.body.provider);
     const builtInCommands = getBuiltInCommands(provider);
-    if (provider === "codex") {
+    if (provider !== "claude") {
       return res.json({ builtIn: builtInCommands, custom: [], count: builtInCommands.length });
     }
     const allCommands = [...builtInCommands];
@@ -532,6 +549,9 @@ router.post("/execute", async (req, res) => {
           command: commandName,
         });
       } catch (error) {
+        if (error instanceof AppError) {
+          return res.status(error.statusCode).json({ error: error.code, message: error.message, command: commandName });
+        }
         console.error(
           `Error executing built-in command ${commandName}:`,
           error,
@@ -544,8 +564,12 @@ router.post("/execute", async (req, res) => {
       }
     }
 
-    if (readModelProvider(context?.provider) === "codex") {
-      return res.status(400).json({ error: "Codex uses skills instead of Claude custom commands." });
+    const provider = readModelProvider(context?.provider);
+    if (provider !== "claude") {
+      const error = provider === "opencode"
+        ? "Open Shell to use native OpenCode commands."
+        : "Codex uses skills instead of Claude custom commands.";
+      return res.status(400).json({ error });
     }
 
     // Handle custom commands

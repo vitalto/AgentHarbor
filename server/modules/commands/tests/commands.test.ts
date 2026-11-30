@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import test from 'node:test';
 
 import express from 'express';
 
+import { WORKSPACES_ROOT } from '../../../shared/utils.js';
+
 import { createCommandsRouter } from '../commands.routes.js';
+
+const openCodeWorkspace = path.resolve(WORKSPACES_ROOT, 'opencode-commands-test');
 
 /**
  * Stands in for `providerModelsService`. `resolveSessionModel` mirrors the real
@@ -19,10 +24,19 @@ function createModelsService(
   answeringEfforts: Record<string, string> = {},
 ) {
   return {
-    getProviderModels: async () => ({
-      OPTIONS: [{ value: 'default', label: 'Default' }],
-      DEFAULT: 'default',
-    }),
+    getProviderModels: async (provider: string, options?: { workspacePath: string }) => {
+      if (provider === 'opencode' && options?.workspacePath === openCodeWorkspace) {
+        return {
+          OPTIONS: [{
+            value: 'local/project-model',
+            label: 'Project model',
+            effort: { values: [{ value: 'deep', label: 'Deep' }] },
+          }],
+          DEFAULT: 'local/project-model',
+        };
+      }
+      return { OPTIONS: [{ value: 'default', label: 'Default' }], DEFAULT: 'default' };
+    },
     getCurrentActiveModel: async () => ({ model: 'default' }),
     setSessionModel: () => null,
     resolveSessionModel: async (
@@ -97,6 +111,34 @@ test('models command returns models only for the active provider using injected 
   const result = await executeCommand('/models', { provider: 'claude' });
   const data = result.data as Record<string, unknown>;
   assert.deepEqual(Object.keys(data.available as object), ['claude']);
+});
+
+test('OpenCode commands use the project catalog, native selection and AGENTS.md', async () => {
+  const context = {
+    provider: 'OpenCode', projectPath: openCodeWorkspace, sessionId: 'native-session',
+  };
+  const models = await executeCommand('/models', context, { 'native-session': 'local/project-model' });
+  assert.deepEqual(models.data, {
+    current: {
+      provider: 'opencode', providerLabel: 'OpenCode', model: 'local/project-model',
+      answeringModel: null, answeringEffort: null,
+    },
+    available: { opencode: ['local/project-model'] },
+    availableModels: ['local/project-model'],
+    availableOptions: [{
+      value: 'local/project-model', label: 'Project model',
+      effort: { values: [{ value: 'deep', label: 'Deep' }] },
+    }],
+    defaultModel: 'local/project-model',
+    message: 'Current model: local/project-model',
+  });
+  const memory = await executeCommand('/memory', context);
+  assert.equal((memory.data as { path: string }).path, path.join(openCodeWorkspace, 'AGENTS.md'));
+  const help = await executeCommand('/help', context);
+  const content = (help.data as { content: string }).content;
+  assert.match(content, /OpenCode Commands/);
+  assert.match(content, /AGENTS\.md/);
+  assert.doesNotMatch(content, /\.claude\/commands/);
 });
 
 test('models command falls back to claude for unsupported providers', async () => {
