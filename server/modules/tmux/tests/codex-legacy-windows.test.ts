@@ -88,6 +88,7 @@ for (const scenario of ['matching', 'switched', 'clipped', 'clipped and switched
   test('legacy Codex composer verifies native identity: ' + scenario, async (t) => {
     const switched = scenario === 'switched' || scenario === 'clipped and switched';
     const actualId = switched ? otherId : initialId;
+    const statusComposer = (scenario === 'matching' || scenario === 'clipped' ? '»' : '›') + ' Ask anything';
     let draft = scenario === 'draft' ? 'unfinished' : '';
     let statusVisible = false;
     const pasted: string[] = [];
@@ -99,12 +100,12 @@ for (const scenario of ['matching', 'switched', 'clipped', 'clipped and switched
       lines: [scenario === 'busy' ? 'working · esc to interrupt' : '', draft ? '› ' + draft : placeholder],
     }));
     const clipped = ['› previous message', '                       ' + actualId.slice(0, 22), '                       ' + actualId.slice(22),
-      '', '  Context window:      74% left', '  Weekly limit:        90% left', '', '› Ask anything'];
+      '', '  Context window:      74% left', '  Weekly limit:        90% left', '', statusComposer];
     if (scenario === 'partial ID') clipped.splice(1, 1);
     t.mock.method(tmuxService, 'capturePane', async () => {
-      if (!statusVisible && scenario !== 'identical redraw') return ['› Ask anything'];
+      if (!statusVisible && scenario !== 'identical redraw') return [statusComposer];
       if (scenario === 'matching' || scenario === 'switched') {
-        return ['  Session:', '    ' + actualId.slice(0, 17) + '     ' + actualId.slice(17), '  Token usage: 100', '› Ask anything'];
+        return ['  Session:', '    ' + actualId.slice(0, 17) + '     ' + actualId.slice(17), '  Token usage: 100', statusComposer];
       }
       return clipped;
     });

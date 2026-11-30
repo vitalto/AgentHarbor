@@ -8,6 +8,43 @@ import { parseCodexScreen, typeCodexInput } from '@/modules/tmux/codex-tui.js';
 import { tmuxService } from '@/modules/tmux/tmux.service.js';
 
 const base = { title: 'thread', dead: false, cursorVisible: true, cursorX: 2, cursorY: 1 };
+const coloredPrompt = '\x1b[0;1m\x1b[38;5;141m»\x1b[0m';
+const coloredPlaceholder = coloredPrompt + ' \x1b[2mAsk Codex to do anything\x1b[0m';
+
+test('Codex recognizes the empty colored composer below a previous message', () => {
+  const capture = { ...base, cursorY: 3, lines: ['› previous message', '• Done.', '', coloredPlaceholder] };
+  const screen = parseCodexScreen(capture);
+  assert.equal(screen.diagnostics.composerPromptRow, capture.cursorY);
+  assert.equal(screen.activity, 'idle');
+  assert.equal(screen.empty, true);
+
+  capture.lines[3] = coloredPrompt;
+  assert.equal(parseCodexScreen(capture).empty, true);
+
+  capture.lines[3] = coloredPrompt + ' existing draft';
+  const draft = parseCodexScreen(capture);
+  assert.equal(draft.input, '» existing draft');
+  assert.equal(draft.empty, false);
+});
+
+test('Codex submits a paste when the composer marker changes during redraw', async (t) => {
+  const text = 'Продолжай.';
+  let draft = '';
+  let submitted = false;
+  t.mock.method(tmuxService, 'inspectPane', async () => {
+    const row = draft ? coloredPrompt + ' ' + draft : submitted ? coloredPlaceholder : '› \x1b[2mAsk Codex\x1b[0m';
+    return { ...base, cursorX: 2 + draft.length, lines: ['', row] };
+  });
+  t.mock.method(tmuxService, 'pasteText', async (_pane: string, value: string) => { draft = value; });
+  const submit = t.mock.method(tmuxService, 'sendKeys', async (_pane: string, keys: string[]) => {
+    assert.deepEqual(keys, ['End', 'Enter']);
+    assert.equal(draft, text);
+    draft = '';
+    submitted = true;
+  });
+  assert.equal(await typeCodexInput('%1', text, [], base.title), true);
+  assert.equal(submit.mock.callCount(), 1);
+});
 
 test('a follow-up waits through a working terminal repaint before typing, and protects an existing draft', async (t) => {
   let captures = 0;

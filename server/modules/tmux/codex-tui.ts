@@ -9,6 +9,7 @@ import { unreadablePrompt, type TuiPrompt } from '@/modules/tmux/tui-prompt.js';
 
 type PaneCapture = Awaited<ReturnType<typeof tmuxService.inspectPane>>;
 const sgr = /\x1b\[[0-9;:]*m/g;
+const composerPrompt = /^[›»](?:\s|$)/u;
 // Codex keeps Enter mapped to newline for 120 ms after a paste burst, even after rendering it.
 const pasteSettleMs = 150;
 
@@ -92,16 +93,16 @@ export function parseCodexScreen(capture: PaneCapture) {
   if (capture.dead) throw new AgentWindowError('The Codex terminal closed.');
   const lines = capture.lines.map((line) => line.replace(sgr, '').trimEnd());
   let prompt = capture.cursorY;
-  while (prompt >= 0 && !/^›(?:\s|$)/u.test(lines[prompt] ?? '')) prompt--;
+  while (prompt >= 0 && !composerPrompt.test(lines[prompt] ?? '')) prompt--;
   // A pasted terminal transcript can contain the exact menu hints inside the editable draft.
   const footerRows = capture.cursorVisible && prompt >= 0 ? lines.slice(capture.cursorY + 1) : lines;
   const bottom = footerRows.filter((line) => line.trim()).slice(-2).join(' ');
   const questionDrawer = readQuestionDrawer(lines, bottom);
   const menu = Boolean(questionDrawer) || /(?:enter|return) (?:to )?(?:select|confirm|continue|submit)|esc (?:to )?(?:cancel|go back|skip|dismiss)/i.test(bottom);
   const composer = capture.cursorVisible && prompt >= 0 && !menu;
-  const placeholder = composer && /^\s*(?:\x1b\[[\d;:]*m)*›(?:\x1b\[[\d;:]*m)*\s+\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m/u.test(capture.lines[prompt]);
+  const placeholder = composer && /^(?:\x1b\[[\d;:]*m)*[›»](?:\x1b\[[\d;:]*m)*\s+\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m/u.test(capture.lines[prompt]);
   const empty = composer && capture.cursorX === 2 && capture.cursorY === prompt
-    && (placeholder || lines[prompt] === '›');
+    && (placeholder || lines[prompt].length === 1);
   const { working, pendingQuestionCount, turnStatus } = composer ? readComposerStatus(lines, prompt)
     : { working: false, pendingQuestionCount: 0, turnStatus: null };
   return {
@@ -126,10 +127,10 @@ export async function readCodexScreen(paneId: string) {
 
 function threadInStatus(lines: string[]) {
   const rows = lines.map((line) => line.trim().replace(/^│\s*|\s*│$/gu, '').trim());
-  const composer = rows.map((line) => /^›(?:\s|$)/u.test(line)).lastIndexOf(true);
+  const composer = rows.map((line) => composerPrompt.test(line)).lastIndexOf(true);
   if (composer < 0) return null;
   const card = rows.slice(0, composer).filter(Boolean);
-  const boundary = card.map((line) => /^(?:›(?:\s|$)|[•■]\s|\/status$)/u.test(line)).lastIndexOf(true);
+  const boundary = card.map((line) => composerPrompt.test(line) || /^(?:[•■]\s|\/status$)/u.test(line)).lastIndexOf(true);
   // In the alternate screen the Session label can scroll off the top. Its UUID is the
   // value immediately above the usage fields, including when Codex wraps it across rows.
   for (let field = card.length - 1; field > boundary; field--) {
