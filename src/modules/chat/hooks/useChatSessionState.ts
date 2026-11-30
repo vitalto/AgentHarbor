@@ -90,6 +90,7 @@ export function visibleCountToReveal(total: number, index: number, current: numb
 }
 
 type UseChatSessionStateArgs = {
+  subscribeSession?: (sessionId: string) => void;
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
@@ -190,6 +191,7 @@ function chatMessageToNormalized(
 /* ------------------------------------------------------------------ */
 
 export function useChatSessionState({
+  subscribeSession,
   isActive,
   selectedProject,
   selectedSession,
@@ -675,6 +677,7 @@ export function useChatSessionState({
   useEffect(() => {
     if (!selectedSession || !selectedProject || !ws) return;
 
+    if (subscribeSession) { subscribeSession(selectedSession.id); return; }
     statusCheckSentAtRef.current.set(selectedSession.id, Date.now());
     sendMessage({
       type: 'chat.subscribe',
@@ -683,7 +686,7 @@ export function useChatSessionState({
         lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
       }],
     });
-  }, [lastSeqRef, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
+  }, [lastSeqRef, subscribeSession, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
 
   // Main session loading effect — store-based.
   //

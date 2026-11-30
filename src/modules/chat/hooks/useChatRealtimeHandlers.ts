@@ -165,6 +165,9 @@ export function useChatRealtimeHandlers({
             }
           }
 
+          if (Array.isArray(msg.refusedInputIds)) {
+            for (const id of msg.refusedInputIds) if (typeof id === 'string') onAttachmentInputResult?.(sid, id, false);
+          }
           const nativeActivity = msg.activity;
           if (nativeActivity === 'active' || nativeActivity === 'waiting' || nativeActivity === 'unknown') {
             onSessionProcessing?.(sid, {
@@ -208,7 +211,7 @@ export function useChatRealtimeHandlers({
             if (msg.code === 'INPUT_NOT_SUBMITTED') {
               // A manual draft can reject input before a run exists. Another
               // native turn may still be active, so re-check the real state.
-              if (typeof msg.clientMessageId === 'string') onAttachmentInputResult?.(sid, msg.clientMessageId, false);
+              if (msg.receiptUncertain !== true && typeof msg.clientMessageId === 'string') onAttachmentInputResult?.(sid, msg.clientMessageId, false);
               onInputRefused?.(sid);
             } else if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED' && msg.code !== 'TUI_NOT_AVAILABLE') {
               onSessionIdle?.(sid);

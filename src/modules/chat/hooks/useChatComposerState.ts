@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/shared/api';
 import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AgentQuestion, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, QueuedDraft, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { OpenCodeAttachmentAttempt, AgentQuestion, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, QueuedDraft, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { isImageAttachmentDescriptor } from '@common/chatAttachmentKind';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import {
@@ -33,6 +33,7 @@ import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 
 type UseChatComposerStateArgs = {
+  pendingAttachmentAttempts?: Map<string, OpenCodeAttachmentAttempt>;
   /** The session runs in a tmux window whose TUI takes input while Claude works: send instead of queueing. */
   sendWhileBusy?: boolean;
   /** Asked before a message goes out; returning false keeps it in the composer unsent. */
@@ -171,6 +172,7 @@ const getNotificationSessionSummary = (
 const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 export function useChatComposerState({
+  pendingAttachmentAttempts,
   sendWhileBusy = false,
   beforeSend,
   selectedProject,
@@ -255,18 +257,21 @@ export function useChatComposerState({
   // Keep browser File objects in their originating session (or provider/project for an unsent chat).
   const fileScope = sessionKey ?? JSON.stringify([provider, selectedProjectId]);
   const [filesByScope, setFilesByScope] = useState(() => new Map<string, File[]>());
+  const filesByScopeRef = useRef(filesByScope);
   const attachedFiles = filesByScope.get(fileScope) ?? EMPTY_FILES;
-  const setAttachedFiles = useCallback<Dispatch<SetStateAction<File[]>>>(next => {
-    setFilesByScope(previous => {
-      const current = previous.get(fileScope) ?? EMPTY_FILES;
-      const files = typeof next === 'function' ? next(current) : next;
-      if (files === current || (!files.length && !current.length)) return previous;
-      const updated = new Map(previous);
-      if (files.length) updated.set(fileScope, files);
-      else updated.delete(fileScope);
-      return updated;
-    });
-  }, [fileScope]);
+  const setFilesForScope = useCallback((scope: string, next: SetStateAction<File[]>) => {
+    const current = filesByScopeRef.current.get(scope) ?? EMPTY_FILES;
+    const files = typeof next === 'function' ? next(current) : next;
+    if (files === current || (!files.length && !current.length)) return;
+    const updated = new Map(filesByScopeRef.current);
+    if (files.length) updated.set(scope, files);
+    else updated.delete(scope);
+    // Several receipts from a reconnect can arrive before React renders the first restored draft.
+    filesByScopeRef.current = updated;
+    setFilesByScope(updated);
+  }, []);
+  const setAttachedFiles = useCallback<Dispatch<SetStateAction<File[]>>>(
+    next => setFilesForScope(fileScope, next), [fileScope, setFilesForScope]);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
   // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
@@ -312,30 +317,31 @@ export function useChatComposerState({
     inputValueRef.current = value;
   }, [setInput]);
   // The native receipt owns the upload identity. Retain the browser Files for an explicit retry of a refused paste.
-  const attachmentAttempts = useRef(new Map<string, {
-    sessionId: string; content: string; files: File[]; uploads: unknown[]; restored: boolean;
-  }>());
+  const attachmentAttempts = useRef(pendingAttachmentAttempts ?? new Map<string, OpenCodeAttachmentAttempt>());
   const settleAttachmentInput = useCallback((sessionId: string, id: string, accepted: boolean) => {
     const attempt = attachmentAttempts.current.get(id);
     if (!attempt || attempt.sessionId !== sessionId) return;
-    if (accepted || sessionKeyRef.current !== sessionId) {
+    const viewed = sessionKeyRef.current === sessionId;
+    const text = viewed ? inputValueRef.current : readDraftText(sessionId);
+    const files = filesByScopeRef.current.get(sessionId) ?? EMPTY_FILES;
+    const updateOriginalDraft = (value: string, selected: File[]) => {
+      if (viewed) replaceComposerText(value);
+      writeDraftText(sessionId, value);
+      setFilesForScope(sessionId, selected);
+    };
+    if (accepted) {
       attachmentAttempts.current.delete(id);
-      if (accepted && attempt.restored && sessionKeyRef.current === sessionId && inputValueRef.current === attempt.content
-        && sameSelectedFiles(attempt.files, attachedFiles)) {
-        replaceComposerText('');
-        setAttachedFiles([]);
-      }
+      if (attempt.restored && text === attempt.content && sameSelectedFiles(attempt.files, files)) updateOriginalDraft('', []);
       return;
     }
     if (attempt.restored) return;
-    if (inputValueRef.current || attachedFiles.length) {
+    if (text || files.length) {
       attachmentAttempts.current.delete(id);
       return;
     }
     attempt.restored = true;
-    replaceComposerText(attempt.content);
-    setAttachedFiles(attempt.files);
-  }, [attachedFiles, replaceComposerText, setAttachedFiles]);
+    updateOriginalDraft(attempt.content, attempt.files);
+  }, [replaceComposerText, setFilesForScope]);
 
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: replaceComposerText,

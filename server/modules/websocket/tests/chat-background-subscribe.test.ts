@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { mock } from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeTerminal } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -164,4 +165,49 @@ test('a retained run\'s eviction timer cannot evict the session\'s next run earl
   } finally {
     mock.timers.reset();
   }
+});
+
+test('OpenCode reconnect checks exact pending file sends and follows the original admission to refusal', async t => {
+  await withIsolatedDatabase(async () => {
+    const sessionId = 'files-reconnect';
+    sessionsDb.createAppSession(sessionId, 'opencode', '/fixture');
+    const attach = () => {
+      const socket = createFakeSocket();
+      handleChatConnection(socket as never, { user: { id: 1 } } as never, {
+        runtime: { hasRuntime: () => true, hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never,
+      });
+      return socket;
+    };
+    t.mock.method(openCodeTerminal, 'activity', async () => 'waiting');
+    const reconcile = t.mock.method(openCodeTerminal, 'reconcileInput', async () => null);
+    let cancel!: (error: Error) => void;
+    const wait = t.mock.method(openCodeTerminal, 'waitForInput', () => new Promise((_ok, fail) => { cancel = fail; }));
+    const first = attach();
+    first.emit('message', JSON.stringify({ type: 'chat.send', sessionId, content: 'note', clientMessageId: 'live-files' }));
+    await settle();
+    first.readyState = 3;
+    first.emit('close');
+    openCodeDb.admit(sessionId, 'ambiguous', 'admission');
+    openCodeDb.startInput(sessionId, 'ambiguous', 'generation', 3, 'native-digest');
+    openCodeDb.admit(sessionId, 'accepted', 'admission');
+    openCodeDb.accept(sessionId, 'accepted', 'native-user');
+    openCodeDb.admit(sessionId, 'unsent-at-restart', 'admission');
+    const next = attach();
+    const subscribe = () => next.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [
+      { sessionId, pendingInputIds: ['already-refused', 'live-files', 'ambiguous', 'accepted', 'unsent-at-restart'] },
+    ] }));
+    try {
+      subscribe();
+      await settle();
+      const ack = next.frames.find(frame => frame.kind === 'chat_subscribed')!;
+      assert.deepEqual(ack.refusedInputIds, ['already-refused', 'unsent-at-restart']);
+      assert.deepEqual(ack.submittedInputIds, ['accepted']);
+      assert.equal(reconcile.mock.callCount(), 1);
+    } finally { cancel(Error('manual draft')); await settle(); }
+    assert.ok(next.frames.some(f => f.kind === 'protocol_error' && f.clientMessageId === 'live-files' && f.error === 'manual draft'));
+    subscribe();
+    await settle();
+    assert.deepEqual(next.frames.at(-1)?.refusedInputIds, ['already-refused', 'live-files', 'unsent-at-restart']);
+    assert.equal(wait.mock.callCount(), 1, 'subscribing never starts another send');
+  });
 });

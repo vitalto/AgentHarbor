@@ -173,9 +173,11 @@ function sendProtocolError(
   error: string,
   sessionId?: string,
   clientMessageId?: string | null,
+  receiptUncertain = false,
 ): void {
   sendJson(ws, {
     kind: 'protocol_error',
+    ...(receiptUncertain && { receiptUncertain }),
     ...(clientMessageId && { clientMessageId }),
     code,
     error,
@@ -350,8 +352,8 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
   // Preserve the digest of legacy text-only receipts. A NUL cannot occur in a valid composer prompt.
   const digest = openCodeInputDigest(attachments.length || selection.some(Boolean)
     ? '\0' + JSON.stringify([content.replace(/\r\n?/g, '\n'), attachments, selection]) : content);
-  const reject = (error: string) => {
-    if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId, clientId);
+  const reject = (error: string, receiptUncertain = false) => {
+    if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId, clientId, receiptUncertain);
     return { code: 'INPUT_NOT_SUBMITTED', error };
   };
   if (data.clientMessageId !== undefined && (!clientId || clientId.length > 128)) return reject('Invalid client message ID.');
@@ -380,7 +382,7 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
         pending.track(signal);
         return pending.result;
       }
-      if (prior.generation) return reject('OpenCode has not confirmed the earlier submission.');
+      if (prior.generation) return reject('OpenCode has not confirmed the earlier submission.', true);
       openCodeDb.forgetUnsent(sessionId, id);
     }
     if (!openCodeDb.admit(sessionId, id, digest)) return reject('This input ID is already reserved.');
@@ -417,8 +419,10 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
     openCodePendingIds.delete(key);
   };
   const failed = (message: string) => {
-    for (const viewer of viewers) if (viewer !== ws) sendProtocolError(viewer, 'INPUT_NOT_SUBMITTED', message, sessionId, clientId);
-    finish(reject(message));
+    const receipt = id && openCodeDb.input(sessionId, id);
+    const receiptUncertain = Boolean(receipt && receipt.generation && !receipt.native_message_id);
+    for (const viewer of viewers) if (viewer !== ws) sendProtocolError(viewer, 'INPUT_NOT_SUBMITTED', message, sessionId, clientId, receiptUncertain);
+    finish(reject(message, receiptUncertain));
   };
   const work = async () => {
     try {
@@ -696,6 +700,26 @@ async function handleChatStopTask(
   }
 }
 
+async function reconnectOpenCodeInputs(ws: WebSocket, sessionId: string, ids: unknown) {
+  const refused: string[] = [];
+  if (!Array.isArray(ids)) return refused;
+  const requested = new Set(ids.slice(0, 64).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128));
+  for (const id of requested) {
+    const pending = openCodePendingIds.get(JSON.stringify([sessionId, id]));
+    if (pending) {
+      pending.viewers.add(ws);
+      continue;
+    }
+    const input = openCodeDb.input(sessionId, id);
+    if (!input?.native_message_id) {
+      if (!input?.generation) refused.push(id);
+      // A native Enter with no durable acknowledgement must never be treated as a safe new send.
+      else await openCodeTerminal.reconcileInput(sessionId, id).catch(() => null);
+    }
+  }
+  return refused;
+}
+
 /**
  * Handles `chat.subscribe`: for each requested session, reports whether a run
  * is processing, re-attaches the live stream to this socket, replays missed
@@ -750,6 +774,7 @@ async function handleChatSubscribe(
     // Pending approvals are tracked under the app session id inside the
     // Claude runtime, so they can be looked up directly.
     const pendingPermissions = dependencies.runtime.getPendingApprovalsForSession(sessionId);
+    const refusedInputIds = native ? await reconnectOpenCodeInputs(ws, sessionId, target.pendingInputIds) : [];
 
     sendJson(ws, {
       kind: 'chat_subscribed',
@@ -757,6 +782,7 @@ async function handleChatSubscribe(
       isProcessing,
       lastSeq: native && !appRunActive ? 0 : run?.lastSeq ?? 0,
       pendingPermissions,
+      ...(refusedInputIds.length && { refusedInputIds }),
       ...(activity && { activity, canInterrupt: activity === 'active' }),
       submittedInputIds: native ? openCodeDb.accepted(sessionId) : run?.events.filter(event => event.kind === 'input_submitted').map(event => event.clientMessageId) ?? [],
       timestamp: new Date().toISOString(),
@@ -868,6 +894,7 @@ export function handleChatConnection(
   ws.on('close', () => {
     console.log('[INFO] Chat client disconnected');
     connectedClients.delete(ws);
+    for (const pending of openCodePendingIds.values()) pending.viewers.delete(ws);
     dependencies.terminal?.unwatchSocket(ws);
     dependencies.viewers?.forget(ws);
   });

@@ -147,7 +147,9 @@ test('OpenCode send failures, receipts and subscription recovery carry the exact
   const sessionId = 'viewed-session';
   dispatch({ kind: 'protocol_error', code: 'INPUT_NOT_SUBMITTED', error: 'Manual draft', sessionId, clientMessageId: 'refused' });
   dispatch({ kind: 'input_submitted', sessionId, clientMessageId: 'submitted' });
-  dispatch({ kind: 'chat_subscribed', sessionId, submittedInputIds: ['recovered'] });
-  assert.deepEqual(receipts, [[sessionId, 'refused', false], [sessionId, 'submitted', true], [sessionId, 'recovered', true]]);
-  assert.deepEqual(activityChecks, [sessionId]);
+  dispatch({ kind: 'chat_subscribed', sessionId, submittedInputIds: ['recovered'], refusedInputIds: ['missed-refusal'] });
+  dispatch({ kind: 'protocol_error', code: 'INPUT_NOT_SUBMITTED', error: 'Native receipt unknown', sessionId,
+    clientMessageId: 'uncertain', receiptUncertain: true });
+  assert.deepEqual(receipts, [[sessionId, 'refused', false], [sessionId, 'submitted', true], [sessionId, 'recovered', true], [sessionId, 'missed-refusal', false]]);
+  assert.deepEqual(activityChecks, [sessionId, sessionId]);
 });

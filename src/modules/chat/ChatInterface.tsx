@@ -24,6 +24,7 @@ import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessi
 import { api } from '@/shared/api';
 import type {
   ChatMessage,
+  OpenCodeAttachmentAttempt,
   Project,
   ProjectSession,
   SessionEstablishedContext,
@@ -99,6 +100,8 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const sessionStore = useSessionStore();
+  // The composer and both subscription paths share the exact file-bearing inputs this browser is awaiting.
+  const attachmentAttempts = useRef(new Map<string, OpenCodeAttachmentAttempt>());
   const streamTimerRef = useRef<number | null>(null);
   const accumulatedStreamRef = useRef('');
   // When each session's `chat.subscribe` was last sent; idle acks older than
@@ -108,6 +111,16 @@ function ChatInterface({
   // on every sequenced frame, read whenever a `chat.subscribe` is sent so the
   // server replays only the events this client actually missed.
   const lastSeqRef = useRef(new Map<string, number>());
+
+  const requestChatActivity = useCallback((sessionId: string) => {
+    statusCheckSentAtRef.current.set(sessionId, Date.now());
+    const ids = [...attachmentAttempts.current].filter(([, attempt]) => attempt.sessionId === sessionId).map(([id]) => id);
+    // Each inquiry is bounded. Only the first also requests transcript replay.
+    for (let offset = 0; offset === 0 || offset < ids.length; offset += 64) {
+      const lastSeq = offset ? Number.MAX_SAFE_INTEGER : lastSeqRef.current.get(sessionId) ?? 0;
+      sendMessage({ type: 'chat.subscribe', sessions: [{ sessionId, lastSeq, pendingInputIds: ids.slice(offset, offset + 64) }] });
+    }
+  }, [sendMessage]);
 
   const resetStreamingState = useCallback(() => {
     if (streamTimerRef.current) {
@@ -176,6 +189,7 @@ function ChatInterface({
     handleScroll,
     requestLatestMessages,
   } = useChatSessionState({
+    subscribeSession: requestChatActivity,
     isActive,
     selectedProject,
     selectedSession,
@@ -256,6 +270,7 @@ function ChatInterface({
     prepareQuestionReply,
     beginEditMessage,
   } = useChatComposerState({
+    pendingAttachmentAttempts: attachmentAttempts.current,
     sendWhileBusy: hasLiveWindow,
     beforeSend: (content) => {
       const agent = findWindow(selectedSession?.id || currentSessionId);
@@ -299,14 +314,6 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
   });
-
-  const requestChatActivity = useCallback((sessionId: string) => {
-    statusCheckSentAtRef.current.set(sessionId, Date.now());
-    sendMessage({
-      type: 'chat.subscribe',
-      sessions: [{ sessionId, lastSeq: lastSeqRef.current.get(sessionId) ?? 0 }],
-    });
-  }, [sendMessage]);
 
   // On reconnect, sync the persisted tail and re-subscribe for native
   // activity and live events that arrived while this socket was offline.

@@ -786,6 +786,19 @@ export type CommandModalPayload = {
   data: HelpCommandData | ModelCommandData | CostCommandData | StatusCommandData;
 };
 
+//----------------- OPENCODE ATTACHMENT DELIVERY ------------
+
+/** Browser-owned upload data retained under the client input ID for receipt reconciliation and a user-initiated retry. */
+export type OpenCodeAttachmentAttempt = {
+  sessionId: string;
+  content: string;
+  files: File[];
+  uploads: unknown[];
+  restored: boolean;
+};
+
+// ---------------------------
+
 /** A composer message queued while its session is still busy, holding the text, the in-memory and already-uploaded attachments and the send options snapshotted at queue time so it can be auto-sent unchanged once the session goes idle. */
 export type QueuedDraft = {
   content: string;

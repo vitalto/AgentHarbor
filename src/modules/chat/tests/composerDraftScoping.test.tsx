@@ -235,3 +235,21 @@ test('switching after an OpenCode refusal never sends A files from composer B', 
   await act(submit);
   assert.equal(send.mock.calls.at(-1)![0].clientMessageId, send.mock.calls[0][0].clientMessageId);
 });
+
+test('a refusal received while another chat is open restores files only to the original session', async () => {
+  const send = vi.fn();
+  const view = renderComposer({ id: 'session-a' }, { provider: 'opencode', sendMessage: send });
+  const file = new File(['A'], 'note.txt');
+  await act(async () => { view.result.current.setInput('from A'); view.result.current.setAttachedFiles([file]); });
+  await act(() => view.result.current.handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>));
+  const { clientMessageId } = send.mock.calls.at(-1)![0];
+  await act(async () => view.rerender({ session: { id: 'session-b' } }));
+  await act(async () => view.result.current.setInput('from B'));
+  await act(async () => view.result.current.settleAttachmentInput('session-a', clientMessageId, false));
+  assert.equal(view.result.current.input, 'from B');
+  assert.deepEqual(view.result.current.attachedFiles, []);
+  await act(async () => view.rerender({ session: { id: 'session-a' } }));
+  assert.equal(view.result.current.input, 'from A');
+  assert.deepEqual(view.result.current.attachedFiles, [file]);
+  assert.equal(send.mock.calls.length, 1);
+});
