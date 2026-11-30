@@ -34,6 +34,8 @@
     "searchResults": "results"
   },
   "interaction": {
+    "stopTask": "Stop {{name}}",
+    "outputInTerminal": "Open Shell to view the output.",
     "history": "Question history ({{count}})",
     "openQuestions_one": "Open {{count}} Codex question",
     "openQuestions_other": "Open {{count}} Codex questions",

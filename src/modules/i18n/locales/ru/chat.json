@@ -34,6 +34,8 @@
     "searchResults": "результаты"
   },
   "interaction": {
+    "stopTask": "Остановить {{name}}",
+    "outputInTerminal": "Вывод доступен во вкладке «Терминал».",
     "history": "Вопросы в истории ({{count}})",
     "openQuestions_one": "Открыть {{count}} вопрос Codex",
     "openQuestions_few": "Открыть {{count}} вопроса Codex",

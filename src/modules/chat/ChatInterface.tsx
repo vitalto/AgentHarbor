@@ -570,11 +570,12 @@ function ChatInterface({
             </button>
           )}
           {viewedSessionId && (
-            <SessionProcessesPanel sessionId={viewedSessionId} refreshKey={chatMessages.length} />
+            <SessionProcessesPanel key={viewedSessionId} sessionId={viewedSessionId} refreshKey={chatMessages.length} />
           )}
 
           {viewedSessionId && (
             <SessionAgentsPanel
+              key={viewedSessionId}
               sessionId={viewedSessionId}
               onFileOpen={onFileOpen}
               createDiff={createDiff}

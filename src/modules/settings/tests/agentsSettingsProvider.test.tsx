@@ -5,11 +5,20 @@ import '@/modules/i18n';
 import AgentsSettingsTab from '@/modules/settings/tabs/agents-settings/AgentsSettingsTab';
 import type { ProviderAuthStatus } from '@/shared/types';
 
-const { saveAgentSettings } = vi.hoisted(() => ({ saveAgentSettings: vi.fn() }));
+const { readShutdownWhenIdle, saveAgentSettings } = vi.hoisted(() => ({
+  readShutdownWhenIdle: vi.fn(),
+  saveAgentSettings: vi.fn(),
+}));
 function runtimeSettings(overrides: Record<string, number> = {}) {
   const defaults = { idleCloseMinutes: 60, attachmentRetentionDays: 7, backgroundReminderMinutes: 60,
     apiErrorRetryAttempts: 3, apiErrorRetryDelayMinutes: 1 };
-  const limits = Object.fromEntries(Object.keys(defaults).map((name) => [name, { minimum: 0, maximum: 10080 }]));
+  const limits = {
+    idleCloseMinutes: { minimum: 0, maximum: 10080 },
+    attachmentRetentionDays: { minimum: 1, maximum: 365 },
+    backgroundReminderMinutes: { minimum: 0, maximum: 10080 },
+    apiErrorRetryAttempts: { minimum: 0, maximum: 10 },
+    apiErrorRetryDelayMinutes: { minimum: 1, maximum: 60 },
+  };
   return Response.json({ settings: { values: { ...defaults, idleCloseMinutes: 30, ...overrides }, defaults, limits } });
 }
 
@@ -18,7 +27,7 @@ vi.mock('@/shared/api', async (importOriginal) => ({
   api: {
     providers: { claudeSettingsPermissions: async () => Response.json({ success: true, data: { sources: [] } }) },
     settings: { agentSettings: async () => runtimeSettings(), saveAgentSettings },
-    power: { shutdownWhenIdle: async () => Response.json({ data: { armed: false, shutdownAt: null, quietPeriodMs: 60000, shutdownDelaySeconds: 60 } }) },
+    power: { shutdownWhenIdle: readShutdownWhenIdle },
   },
 }));
 
@@ -60,15 +69,18 @@ describe('agent selection in settings', () => {
     expect(onLogin).toHaveBeenCalledWith('codex');
   });
 
-  it('edits timeout, reminder and retry settings from Codex Runtime', async () => {
+  it.each(['Codex', 'OpenCode'])('edits common agent settings from %s Runtime', async (provider) => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
-    saveAgentSettings.mockImplementation(async (changes) => runtimeSettings(changes));
+    saveAgentSettings.mockClear().mockImplementation(async (changes) => runtimeSettings(changes));
+    readShutdownWhenIdle.mockImplementation(async () => Response.json({
+      data: { armed: false, shutdownAt: null, quietPeriodMs: 60_000, shutdownDelaySeconds: 60 },
+    }));
     render(<AgentsSettingsTab
       providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);
-    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: provider }));
     fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
     const timeout = await screen.findByRole('spinbutton', { name: /close idle agents after/i });
     expect((timeout as HTMLInputElement).value).toBe('30');
@@ -77,8 +89,9 @@ describe('agent selection in settings', () => {
     for (const [name, label, value] of [
       ['idleCloseMinutes', /close idle agents after/i, 0],
       ['backgroundReminderMinutes', /remind about background commands/i, 12],
-      ['apiErrorRetryAttempts', /continue after a network error/i, 2],
+      ['apiErrorRetryAttempts', /continue after a network error/i, 0],
       ['apiErrorRetryDelayMinutes', /first retry after/i, 5],
+      ['attachmentRetentionDays', /keep pasted files/i, 14],
     ] as const) {
       const input = screen.getByRole('spinbutton', { name: label });
       fireEvent.change(input, { target: { value: String(value) } });
@@ -86,5 +99,50 @@ describe('agent selection in settings', () => {
       await waitFor(() => expect(saveAgentSettings).toHaveBeenCalledWith({ [name]: value }));
       await waitFor(() => expect((screen.getByRole('spinbutton', { name: label }) as HTMLInputElement).disabled).toBe(false));
     }
+  });
+
+  it('explains which OpenCode sessions are holding off shutdown', async () => {
+    const status: ProviderAuthStatus = { authenticated: true, email: null, method: 'api_key', error: null, loading: false };
+    readShutdownWhenIdle.mockImplementation(async () => Response.json({
+      data: {
+        armed: true, shutdownAt: null, checkedAt: 60_000, quietPeriodMs: 60_000, shutdownDelaySeconds: 60,
+        unfinishedAgents: [
+          { providerSessionId: 'native-draft', title: 'Review draft', work: 'waiting' },
+          { providerSessionId: 'native-unknown', title: 'Waiting for observer', work: 'unknown' },
+        ],
+      },
+    }));
+    render(<AgentsSettingsTab
+      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
+      claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
+      onClaudePermissionsChange={vi.fn()} projects={[]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
+    expect(await screen.findByText('Review draft')).toBeTruthy();
+    expect(screen.getByText('Draft or waiting for input')).toBeTruthy();
+    expect(screen.getByText('Waiting for observer')).toBeTruthy();
+    expect(screen.getByText('Activity unknown')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: /shut down when all agents finish/i }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('keeps checking instead of announcing shutdown when the activity scan fails', async () => {
+    const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
+    readShutdownWhenIdle.mockImplementation(async () => Response.json({
+      data: {
+        armed: true, shutdownAt: null, checkedAt: 60_000, idleSince: null,
+        quietPeriodMs: 60_000, shutdownDelaySeconds: 60,
+        unfinishedAgents: [], lastError: 'OpenCode ownership is unavailable',
+      },
+    }));
+    render(<AgentsSettingsTab
+      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
+      claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
+      onClaudePermissionsChange={vi.fn()} projects={[]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
+    expect(await screen.findByText(/Checking agents/)).toBeTruthy();
+    expect(screen.queryByText(/All agents have finished/)).toBeNull();
   });
 });

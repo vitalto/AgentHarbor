@@ -481,18 +481,21 @@
     },
     "settings": {
       "idleCloseMinutes": {
+        "opencodeDescription": "AgentHarbor closes an idle OpenCode terminal when nobody is viewing it. The next message resumes the chat. Set to 0 to keep terminals open. Default {{defaultValue}} min.",
         "label": "Close idle agents after",
-        "codexDescription": "AgentHarbor closes an idle Codex terminal when nobody is viewing it. Send a message to resume the chat. Claude and Codex share this timeout. Set it to 0 to keep terminals open.",
+        "codexDescription": "AgentHarbor closes an idle Codex terminal when nobody is viewing it. Send a message to resume the chat. Claude, Codex and OpenCode share this timeout. Set it to 0 to keep terminals open.",
         "description": "An agent with no turn, question, background command, subagent or open terminal is closed; the chat continues with the next message. 0 keeps agents open. Default {{defaultValue}}.",
         "unit": "min"
       },
       "backgroundReminderMinutes": {
+        "opencodeDescription": "OpenCode gets a reminder after 1, 3, 7… intervals if background work continues while the composer is idle. Set to 0 to disable reminders. Default {{defaultValue}} min.",
         "codexDescription": "When Codex reports a background terminal, AgentHarbor starts timing it. If the session is idle, it gets a reminder after 1, 3, 7… times this interval. Set it to 0 to turn reminders off. Default {{defaultValue}}.",
         "label": "Remind about background commands after",
         "description": "When an agent has finished its turn but a background command is still running, the agent gets a short note from you after this long, then after gaps that double each time (1, 3, 7… times this value from the start). Catches a script waiting for something that will never happen. 0 turns it off. Default {{defaultValue}}.",
         "unit": "min"
       },
       "apiErrorRetryAttempts": {
+        "opencodeDescription": "When an OpenCode turn ends with a temporary connection or server error, AgentHarbor can ask it to continue. Set to 0 to disable AgentHarbor retries. Default {{defaultValue}}.",
         "label": "Continue after a network error",
         "codexDescription": "When a Codex turn ends with a temporary connection or server error, AgentHarbor can ask it to continue. This limits consecutive retries. Set it to 0 to turn retries off. Default {{defaultValue}}.",
         "description": "When a turn stops on a network or API server error (\"Connection lost mid-response\", \"Can't reach the API server\", \"Request blocked before it reached Anthropic's API\"), the agent gets a short note to continue, at most this many times in a row. It is sent only once Windows reports internet access and api.anthropic.com resolves; nothing else is sent to Anthropic. Usage limits are left to Claude's own automatic continue. 0 turns it off. Default {{defaultValue}}.",
@@ -504,8 +507,9 @@
         "unit": "min"
       },
       "attachmentRetentionDays": {
+        "opencodeDescription": "AgentHarbor removes abandoned temporary copies of OpenCode attachments after this period. Default {{defaultValue}} days.",
         "label": "Keep pasted files for",
-        "codexDescription": "When staging a new attachment for Windows, AgentHarbor removes temporary copies older than this. Codex and Claude share this setting. Default {{defaultValue}} days.",
+        "codexDescription": "When staging a new attachment for Windows, AgentHarbor removes temporary copies older than this. Codex, Claude and OpenCode share this setting. Default {{defaultValue}} days.",
         "description": "Copies of pasted images and files handed to a Windows Claude are deleted after this. Default {{defaultValue}}.",
         "unit": "days"
       }
@@ -513,8 +517,7 @@
     "power": {
       "title": "Power",
       "label": "Shut down when all agents finish",
-      "codexDescription": "This switch applies to both Codex and Claude. An active turn, a background terminal, a pending retry or unknown activity in Codex holds off shutdown. After {{minutes}} min of inactivity, a {{seconds}} s shutdown countdown starts. The switch applies once.",
-      "description": "Once no agent has a turn, a background command or a running subagent for {{minutes}} min, the computer shuts down with a {{seconds}} s countdown. An agent waiting for your answer does not hold it back. Works once, like a sleep timer: it turns itself off after that and does not survive a server restart.",
+      "description": "One switch for Claude, Codex and OpenCode. After {{minutes}} min without blocking agent activity, a {{seconds}} s countdown starts. An OpenCode terminal with a draft or a prompt awaiting input also holds off shutdown. The switch applies once.",
       "checking": "Checking agents…",
       "waitingFor_one": "Waiting for {{count}} agent:",
       "waitingFor_other": "Waiting for {{count}} agents:",
@@ -526,7 +529,9 @@
         "api-retry": "waiting to retry",
         "turn": "working",
         "background-command": "background command",
-        "subagent": "subagent"
+        "subagent": "subagent",
+        "waiting": "Draft or waiting for input",
+        "unknown": "Activity unknown"
       }
     }
   },

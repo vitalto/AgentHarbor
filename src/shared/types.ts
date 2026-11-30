@@ -647,6 +647,7 @@ export type BackgroundCommandInfo = {
   status: BackgroundTaskStatus;
   command: string;
   description?: string;
+  canStop?: boolean;
   outputFile?: string;
   /** Epoch ms of the launch. */
   startedAt: number;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
 
-export type UnfinishedWork = 'turn' | 'background-command' | 'subagent' | 'api-retry';
+export type UnfinishedWork = 'turn' | 'background-command' | 'subagent' | 'api-retry' | 'waiting' | 'unknown';
 
 /** Mirrors the power module's WatchedAgent. */
 export type WatchedAgent = {

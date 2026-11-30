@@ -43,7 +43,7 @@ function NumberSettingRow({ name, overview, isSaving, onSave, provider }: Number
     <SettingsRow
       label={t(`runtime.settings.${name}.label`)}
       description={t([
-        `runtime.settings.${name}.${provider === 'codex' ? 'codexDescription' : 'description'}`,
+        `runtime.settings.${name}.${provider}Description`,
         `runtime.settings.${name}.description`,
       ], { defaultValue, minimum, maximum })}
     >
@@ -119,7 +119,7 @@ function ShutdownStatus({ state, onCancel, isUpdating }: {
     ) : null;
   }
 
-  if (state.checkedAt === null) {
+  if (state.checkedAt === null || state.lastError) {
     return <p className="px-4 py-3 text-sm text-muted-foreground">{t('runtime.power.checking')}</p>;
   }
 
@@ -181,12 +181,12 @@ export default function RuntimeContent({ provider }: { provider: AgentProvider }
         {settingsError && <p className="text-sm text-destructive">{settingsError}</p>}
       </SettingsSection>
 
-      <ShutdownSettings provider={provider} />
+      <ShutdownSettings />
     </div>
   );
 }
 
-function ShutdownSettings({ provider }: { provider: AgentProvider }) {
+function ShutdownSettings() {
   const { t } = useTranslation('settings');
   const { state: shutdownState, requestError, isUpdating, setArmed, cancelShutdown } = useShutdownWhenIdle();
   return (
@@ -195,7 +195,7 @@ function ShutdownSettings({ provider }: { provider: AgentProvider }) {
         <SettingsRow
           label={t('runtime.power.label')}
           description={shutdownState
-            ? t(provider === 'codex' ? 'runtime.power.codexDescription' : 'runtime.power.description', {
+            ? t('runtime.power.description', {
               minutes: Math.round(shutdownState.quietPeriodMs / 60_000),
               seconds: shutdownState.shutdownDelaySeconds,
             })

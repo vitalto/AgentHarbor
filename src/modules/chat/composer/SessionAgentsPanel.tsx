@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, ChevronDown, ChevronRight } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -14,6 +15,7 @@ export type SessionSubagent = {
   agentType?: string;
   background: boolean;
   running: boolean;
+  canStop?: boolean;
   startedAt: string | null;
   updatedAt: string;
 };
@@ -31,35 +33,51 @@ function formatAge(iso: string): string {
 type AgentRowProps = {
   sessionId: string;
   subagent: SessionSubagent;
+  onStop: (taskId: string) => void;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
   selectedProject?: Project | null;
 };
 
-function AgentRow({ sessionId, subagent, onFileOpen, createDiff, selectedProject }: AgentRowProps) {
+function AgentRow({ sessionId, subagent, onStop, onFileOpen, createDiff, selectedProject }: AgentRowProps) {
+  const { t } = useTranslation('chat');
+  const name = subagent.description || subagent.agentId;
   const [isOpen, setIsOpen] = useState(false);
   const readActivity = useCallback(() => api.subagentActivity(sessionId, subagent.agentId), [sessionId, subagent.agentId]);
 
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => setIsOpen((open) => !open)}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-accent"
-      >
-        {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
-        <span
-          className={cn('h-1.5 w-1.5 shrink-0 rounded-full', subagent.running ? 'animate-pulse bg-blue-500' : 'bg-muted-foreground/40')}
-          aria-label={subagent.running ? 'running' : 'finished'}
-        />
-        <span className="min-w-0 flex-1 truncate text-xs text-foreground">{subagent.description || subagent.agentId}</span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">
-          {subagent.agentType}
-          {subagent.background ? ' · background' : ''}
-          {' · '}
-          {subagent.running ? 'working' : formatAge(subagent.updatedAt)}
-        </span>
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen((open) => !open)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-accent"
+        >
+          {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
+          <span
+            className={cn('h-1.5 w-1.5 shrink-0 rounded-full', subagent.running ? 'animate-pulse bg-blue-500' : 'bg-muted-foreground/40')}
+            aria-label={subagent.running ? 'running' : 'finished'}
+          />
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground">{name}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {subagent.agentType}
+            {subagent.background ? ' · background' : ''}
+            {' · '}
+            {subagent.running ? 'working' : formatAge(subagent.updatedAt)}
+          </span>
+        </button>
+        {subagent.running && subagent.canStop && (
+          <button
+            type="button"
+            onClick={() => onStop(subagent.agentId)}
+            aria-label={t('interaction.stopTask', { name })}
+            title={t('interaction.stopTask', { name })}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-destructive"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
       {isOpen && (
         <div className="mb-2 ml-5 mt-1 max-h-[45vh] overflow-y-auto border-l border-border/60 pl-3">
           <AgentActivityTimeline
@@ -88,7 +106,7 @@ type SessionAgentsPanelProps = {
  * up in the main conversation while they run in the background.
  */
 export default function SessionAgentsPanel({ sessionId, onFileOpen, createDiff, selectedProject }: SessionAgentsPanelProps) {
-  const { subscribe } = useWebSocket();
+  const { sendMessage, subscribe } = useWebSocket();
   const [subagents, setSubagents] = useState<SessionSubagent[]>([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [showFinished, setShowFinished] = useState(false);
@@ -134,6 +152,7 @@ export default function SessionAgentsPanel({ sessionId, onFileOpen, createDiff, 
     return null;
   }
 
+  const stop = (taskId: string) => sendMessage({ type: 'chat.stop-task', sessionId, taskId });
   const finished = subagents.filter((subagent) => !subagent.running);
   const visible = showFinished ? subagents : subagents.filter((subagent) => subagent.running);
 
@@ -160,6 +179,7 @@ export default function SessionAgentsPanel({ sessionId, onFileOpen, createDiff, 
                 key={subagent.agentId}
                 sessionId={sessionId}
                 subagent={subagent}
+                onStop={stop}
                 onFileOpen={onFileOpen}
                 createDiff={createDiff}
                 selectedProject={selectedProject}

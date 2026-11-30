@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, SquareTerminal, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -46,10 +47,13 @@ function useTickingNow(enabled: boolean): number {
 }
 
 function CommandOutput({ sessionId, command }: { sessionId: string; command: SessionBackgroundCommand }) {
+  const { t } = useTranslation('chat');
   const [output, setOutput] = useState<BackgroundCommandOutput | null>(null);
   const isRunning = command.status === 'running';
+  const canReadOutput = Boolean(command.outputFile);
 
   useEffect(() => {
+    if (!canReadOutput) return undefined;
     let cancelled = false;
     const load = async () => {
       try {
@@ -71,12 +75,14 @@ function CommandOutput({ sessionId, command }: { sessionId: string; command: Ses
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [sessionId, command.taskId, isRunning]);
+  }, [sessionId, command.taskId, isRunning, canReadOutput]);
 
   return (
     <div className="mb-2 ml-5 mt-1 space-y-1 border-l border-border/60 pl-3">
       <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{command.command}</pre>
-      {output === null ? (
+      {!canReadOutput ? (
+        <p className="text-[11px] text-muted-foreground">{t('interaction.outputInTerminal')}</p>
+      ) : output === null ? (
         <div className="text-[11px] text-muted-foreground/70">Reading output…</div>
       ) : output.text ? (
         <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap break-all rounded bg-muted/40 p-2 font-mono text-[11px] text-foreground">
@@ -123,7 +129,7 @@ function CommandRow({ sessionId, command, now, onStop }: CommandRowProps) {
           <span className="min-w-0 flex-1 truncate text-xs text-foreground">{describeCommand(command)}</span>
           <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{state}</span>
         </button>
-        {isRunning && (
+        {isRunning && command.canStop !== false && (
           <button
             type="button"
             onClick={() => onStop(command.taskId)}
