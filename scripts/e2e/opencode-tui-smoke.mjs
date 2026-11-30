@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -35,7 +35,7 @@ const mockModel = 'Harbor Smoke Model';
 const observations = new Map();
 const panes = new Map();
 const requests = [];
-let hadTmux = false;
+let tmuxLaunchAttempted = false;
 let modelError;
 
 const promptA = [
@@ -59,14 +59,39 @@ const replyA = partial + ' harbor-stream-finished';
 const replyB = 'harbor-beta-answer';
 const replyExternal = 'harbor-external-answer';
 
+const linuxEnvironment = { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+const windowsEnvironment = windows ? Object.fromEntries([
+  'SystemRoot', 'SystemDrive', 'WINDIR', 'ComSpec', 'USERPROFILE', 'USERNAME', 'LOCALAPPDATA', 'APPDATA',
+  'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'PATHEXT',
+].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])) : {};
+if (windows) {
+  windowsEnvironment.Path = [
+    join(windowsEnvironment.SystemRoot, 'System32'),
+    windowsEnvironment.SystemRoot,
+  ].join(';');
+}
+
 function linuxCommand(args) {
-  return windows ? ['wsl.exe', '-d', distro, '--exec', ...args] : args;
+  if (!windows) return args;
+  return [
+    join(windowsEnvironment.SystemRoot, 'System32', 'wsl.exe'), '-d', distro, '--exec',
+    '/usr/bin/env', '-u', 'BASH_ENV', '-u', 'ENV',
+    ...Object.entries(linuxEnvironment).map(([name, value]) => name + '=' + value),
+    ...args,
+  ];
+}
+
+function tryLinux(args, timeout = 5000) {
+  const [command, ...commandArgs] = linuxCommand(args);
+  return spawnSync(command, commandArgs, {
+    encoding: 'utf8', timeout, env: windows ? windowsEnvironment : linuxEnvironment,
+  });
 }
 
 function linux(args, options = {}) {
   const [command, ...commandArgs] = linuxCommand(args);
   return execFileSync(command, commandArgs, {
-    encoding: 'utf8', timeout: 15_000, ...options,
+    encoding: 'utf8', timeout: 15_000, ...options, env: windows ? windowsEnvironment : linuxEnvironment,
   }).trimEnd();
 }
 
@@ -74,8 +99,12 @@ function linuxPath(path) {
   return windows ? linux(['wslpath', '-a', '-u', path]) : path;
 }
 
+function tmuxCommand(args) {
+  return ['tmux', '-L', socket, '-f', '/dev/null', ...args];
+}
+
 function tmux(args, options) {
-  return linux(['tmux', '-L', socket, '-f', '/dev/null', ...args], options);
+  return linux(tmuxCommand(args), options);
 }
 
 function shellQuote(text) {
@@ -246,12 +275,13 @@ function openPane(name, sessionID, observer = true) {
   const scriptFile = join(root, name + '.sh');
   writeFileSync(scriptFile, launch + '\n');
   const command = ['bash', linuxPath(scriptFile)].map(shellQuote).join(' ');
-  const first = !hadTmux;
+  const first = !tmuxLaunchAttempted;
   const args = first
     ? ['new-session', '-d', '-s', 'smoke', '-x', '132', '-y', '40']
     : ['new-window', '-d', '-t', 'smoke:'];
-  const pane = tmux([...args, '-c', linuxPath(workspace), '-n', name, '-P', '-F', '#{pane_id}', command]);
-  hadTmux = true;
+  const launchArgs = [...args, '-c', linuxPath(workspace), '-n', name, '-P', '-F', '#{pane_id}', command];
+  tmuxLaunchAttempted = true;
+  const pane = tmux(launchArgs);
   panes.set(name, pane);
   observations.set(pane, observationPath);
   return pane;
@@ -274,8 +304,7 @@ function inspectFromWsl(sessionID, expectedText) {
   ].join('\n');
   const readerFile = join(root, 'read-wal.py');
   writeFileSync(readerFile, reader);
-  const [command, ...args] = linuxCommand(['python3', linuxPath(readerFile), linuxPath(dbFile), sessionID]);
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 5000 });
+  const result = tryLinux(['python3', linuxPath(readerFile), linuxPath(dbFile), sessionID]);
   if (result.status === 0) {
     assert.equal(JSON.parse(result.stdout), expectedText);
     console.log('  WSL SQLite can see the live Windows WAL');
@@ -443,6 +472,10 @@ async function main() {
   await waitFor('external stream finished', () => observedEvent(external, 'session.execution.succeeded', externalId));
   const finished = snapshot('completed alpha', alphaId);
   assert.equal(finished.session.idle_outcome, 'succeeded');
+  assert.deepEqual(
+    finished.messages.filter((row) => row.type === 'user').map((row) => JSON.parse(row.data).text),
+    [promptA],
+  );
   assert.equal(JSON.parse(finished.parts.find((part) => part.type === 'text').data).text, replyA);
   assert.equal(finished.parts[0].message_id, during.parts[0].message_id);
   assert.equal(finished.parts[0].ordinal, during.parts[0].ordinal);
@@ -552,6 +585,48 @@ async function main() {
   console.log('  attachment marker and durable filename', attachmentMarker, file.name);
 }
 
+function stopTmux() {
+  if (!tmuxLaunchAttempted) return;
+  const stopped = tryLinux(tmuxCommand(['kill-server']));
+  const probe = tryLinux(tmuxCommand(['list-sessions']));
+  function absent(result) {
+    return result.status === 1 && /no server running|error connecting to .+\((?:No such file or directory|Connection refused)\)/i
+      .test(result.stderr);
+  }
+  assert.ok(stopped.status === 0 || absent(stopped),
+    'Could not stop the isolated tmux server: ' + (stopped.error?.message ?? stopped.stderr));
+  assert.ok(absent(probe),
+    'Could not verify the isolated tmux server stopped: ' + (probe.error?.message ?? probe.stderr));
+}
+
+async function closeModelListener() {
+  await new Promise((resolve, reject) => {
+    server.close((error) => {
+      if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') reject(error);
+      else resolve();
+    });
+    server.closeAllConnections();
+  });
+  assert.equal(server.listening, false);
+}
+
+async function removeProfile() {
+  if (!existsSync(root)) return;
+  const resolvedRoot = realpathSync(root);
+  assert.equal(dirname(resolvedRoot), realpathSync(tempDirectory));
+  assert.ok(basename(resolvedRoot).startsWith(profilePrefix));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(resolvedRoot, { recursive: true });
+      break;
+    } catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'].includes(error.code)) throw error;
+      await delay(100);
+    }
+  }
+  assert.ok(!existsSync(root), 'smoke profile survived teardown');
+}
+
 try {
   await main();
 } catch (error) {
@@ -566,26 +641,18 @@ try {
     }
   }
 } finally {
-  if (hadTmux) {
-    tmux(['kill-server']);
-    const [command, ...args] = linuxCommand(['tmux', '-L', socket, 'list-sessions']);
-    const result = spawnSync(command, args, { timeout: 5000 });
-    assert.equal(result.status, 1, 'isolated tmux server survived teardown');
-  }
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
-  assert.equal(dirname(root), tempDirectory);
-  assert.ok(basename(root).startsWith(profilePrefix));
-  for (let attempt = 0; ; attempt++) {
+  for (const [name, cleanup] of [
+    ['isolated tmux server', stopTmux],
+    ['loopback model listener', closeModelListener],
+    ['temporary profile', removeProfile],
+  ]) {
     try {
-      rmSync(root, { recursive: true });
-      break;
+      await cleanup();
+      console.log('  closed ' + name);
     } catch (error) {
-      if (attempt >= 20 || !['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'].includes(error.code)) throw error;
-      await delay(100);
+      process.exitCode = 1;
+      console.error('Failed to clean up ' + name, error);
     }
   }
-  assert.ok(!existsSync(root), 'smoke profile survived teardown');
-  console.log('  isolated tmux, loopback listener and temporary profile closed');
 }
 if (!process.exitCode) console.log('OpenCode TUI smoke passed.');
