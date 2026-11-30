@@ -46,8 +46,21 @@ function runNative(profile: OpenCodeProfile, cwd: string, args: string[]): Promi
   });
 }
 
+const standaloneReads = new Map<string, Promise<string | null>>();
+
+function readStandalone(profile: OpenCodeProfile, cwd: string, ...args: string[]): Promise<string | null> {
+  const database = profile.toLocalPath(profile.paths.database);
+  // A cold OpenCode service can fail startup when two standalone commands initialize the same profile.
+  const previous = standaloneReads.get(database) ?? Promise.resolve();
+  const next = previous.then(() => runNative(profile, cwd, ['--standalone', ...args])).catch(() => null);
+  standaloneReads.set(database, next);
+  return next.finally(() => {
+    if (standaloneReads.get(database) === next) standaloneReads.delete(database);
+  });
+}
+
 async function configSources(profile: OpenCodeProfile, cwd: string) {
-  const raw = await runNative(profile, cwd, ['--standalone', 'debug', 'config']);
+  const raw = await readStandalone(profile, cwd, 'debug', 'config');
   try {
     const entries: unknown = raw && JSON.parse(raw);
     return Array.isArray(entries) ? entries.map(readObjectRecord) : [];
@@ -145,12 +158,11 @@ function modelIds(raw: string | null): string[] {
 }
 
 async function readNativeModelIds(profile: OpenCodeProfile, cwd: string): Promise<string[] | null> {
-  const command = ['--standalone', 'models'];
-  const raw = await runNative(profile, cwd, command);
+  const raw = await readStandalone(profile, cwd, 'models');
   const ids = modelIds(raw);
   if (ids.length) return ids;
   // Cold native startup can return an empty snapshot or fail its first query.
-  const retry = await runNative(profile, cwd, command);
+  const retry = await readStandalone(profile, cwd, 'models');
   return retry === null ? null : modelIds(retry);
 }
 
@@ -231,7 +243,7 @@ export class OpenCodeProviderAuth {
       return { installed: false, authenticated: false, email: null, method: null, error: 'OpenCode CLI is unavailable.' };
     }
     const [accounts, available] = await Promise.all([
-      runNative(profile, cwd, ['--standalone', 'auth', 'list']),
+      readStandalone(profile, cwd, 'auth', 'list'),
       readNativeModelIds(profile, cwd),
     ]);
     const status = stripVTControlCharacters(accounts ?? '').trim();

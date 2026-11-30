@@ -87,6 +87,36 @@ esac
   assert.deepEqual(catalog.OPTIONS.map(model => model.value), ['loopback/available']);
 });
 
+test('cold OpenCode metadata calls share native startup across catalog requests', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'open-code-model-startup-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const cli = path.join(root, 'opencode');
+  await writeFile(path.join(root, 'config.json'), JSON.stringify([{
+    info: { providers: { loopback: { models: { available: { name: 'Loaded label', variants: [{ id: 'deep' }] } } } } },
+  }]));
+  await writeFile(cli, `#!/bin/sh
+case "$*" in
+  'debug paths') printf 'data %s\\nconfig %s\\ndb %s/native.db\\n' "$MODEL_FIXTURE_ROOT" "$MODEL_FIXTURE_ROOT" "$MODEL_FIXTURE_ROOT" ;;
+  '--standalone models'|'--standalone debug config')
+    mkdir "$MODEL_FIXTURE_ROOT/native-starting" 2>/dev/null || exit 1
+    trap 'rmdir "$MODEL_FIXTURE_ROOT/native-starting"' EXIT
+    sleep 0.15
+    if [ "$2" = models ]; then printf 'loopback/available\\n'; else cat "$MODEL_FIXTURE_ROOT/config.json"; fi
+    ;;
+  'service status') printf 'stopped\\n' ;;
+esac
+`, { mode: 0o700 });
+  const provider = new OpenCodeProviderModels({ ...process.env, AH_OPENCODE_CMD: cli, MODEL_FIXTURE_ROOT: root });
+  const catalogs = await Promise.all([
+    provider.getSupportedModels({ workspacePath: root }),
+    provider.getSupportedModels({ workspacePath: root }),
+  ]);
+  assert.deepEqual(catalogs.map(catalog => catalog.OPTIONS[0]), [
+    { value: 'loopback/available', label: 'Loaded label', effort: { values: [{ value: 'deep' }] } },
+    { value: 'loopback/available', label: 'Loaded label', effort: { values: [{ value: 'deep' }] } },
+  ]);
+});
+
 test('OpenCode projects installed native model IDs, per-model variants and capabilities without credential values', nativeTest, async (t) => {
   const { env, workspacePath, userConfig, write, native } = await fixture(t);
   const model = 'harbor-local/mock';
