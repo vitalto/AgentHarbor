@@ -21,14 +21,40 @@ test('OpenCode staging only cleans its own copy and rejects a substituted upload
   const [copy] = await stageOpenCodeAttachments(cwd, owner, [selected]);
   const stagedFile = path.join(cwd, copy.relative);
   assert.equal(await fs.readFile(stagedFile, 'utf8'), 'original');
+  // The old publisher could stop after writing the new manifest but before renaming it.
+  const stat = await fs.stat(stagedFile, { bigint: true });
+  const dirStat = await fs.stat(path.dirname(stagedFile), { bigint: true });
+  const old = { directory: path.dirname(copy.relative), ino: String(dirStat.ino), dev: String(dirStat.dev), files: [] };
+  const manifest = path.join(owner, 'attachments.json');
+  await fs.writeFile(manifest, JSON.stringify(old));
+  await fs.writeFile(manifest + '.tmp', JSON.stringify({ ...old, files: [
+    { name: path.basename(stagedFile), ino: String(stat.ino), modified: String(stat.mtimeNs) },
+  ] }));
+  await releaseOpenCodeAttachments(cwd, owner);
+  assert.deepEqual(await fs.readdir(cwd), []);
+  assert.deepEqual(await fs.readdir(owner), []);
+
+  // A foreign/replaced sidecar cannot block this pane's future uploads or get removed as AH's property.
+  await fs.writeFile(manifest + '.tmp', 'user replacement');
+  await assert.rejects(stageOpenCodeAttachments(cwd, owner, [selected, { path: 'missing.txt' }]), /missing.txt/);
+  assert.deepEqual(await fs.readdir(cwd), []);
+  // The original upload copy already exists when writing its identity fails.
+  const append = t.mock.method(fs, 'appendFile', async () => { throw Error('fixture journal unavailable'); });
+  await assert.rejects(stageOpenCodeAttachments(cwd, owner, [selected]), /Selected note.txt/);
+  append.mock.restore();
+  assert.deepEqual(await fs.readdir(cwd), []);
+  assert.deepEqual(await fs.readdir(owner), ['attachments.json.tmp']);
+  const [next] = await stageOpenCodeAttachments(cwd, owner, [selected]);
+  const nextFile = path.join(cwd, next.relative);
   // Replace by rename so its inode is distinct even on filesystems which recycle deleted inode numbers.
   const replacement = path.join(temp, 'replacement');
   await fs.writeFile(replacement, 'user edit');
-  await fs.rename(replacement, stagedFile);
+  await fs.rename(replacement, nextFile);
   await releaseOpenCodeAttachments(cwd, owner);
-  assert.equal(await fs.readFile(stagedFile, 'utf8'), 'user edit');
+  assert.equal(await fs.readFile(nextFile, 'utf8'), 'user edit');
   await fs.unlink(upload);
-  await fs.symlink(stagedFile, upload);
+  await fs.symlink(nextFile, upload);
   await assert.rejects(stageOpenCodeAttachments(cwd, owner, [selected]), /Selected note.txt/);
-  assert.deepEqual(await fs.readdir(owner), []);
+  assert.deepEqual(await fs.readdir(owner), ['attachments.json.tmp']);
+  assert.equal(await fs.readFile(manifest + '.tmp', 'utf8'), 'user replacement');
 });
