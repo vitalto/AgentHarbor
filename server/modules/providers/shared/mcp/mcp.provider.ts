@@ -71,7 +71,7 @@ export abstract class McpProvider<
   }
 
   // A user's local and global scopes can share a config file. Keep each read-modify-write together.
-  private serializeMutation<T>(mutate: () => Promise<T>): Promise<T> {
+  protected serializeMutation<T>(mutate: () => Promise<T>): Promise<T> {
     const result = this.pendingMutation.then(mutate);
     this.pendingMutation = result.then(() => undefined, () => undefined);
     return result;
@@ -98,8 +98,9 @@ export abstract class McpProvider<
     const config = this.buildServerConfig(input, scopedServers[previousName]);
     const normalized = this.normalizeServerConfig(scope, normalizedName, config);
     if (!normalized) throw new AppError('Invalid MCP server configuration.', { code: 'MCP_CONFIG_INVALID', statusCode: 400 });
-    if (previousName !== normalizedName) delete scopedServers[previousName];
-    await this.writeScopedServers(scope, workspacePath, { ...scopedServers, [normalizedName]: config }, [previousName, normalizedName]);
+    const next = { ...scopedServers, [normalizedName]: config };
+    if (previousName !== normalizedName) delete next[previousName];
+    await this.writeScopedServers(scope, workspacePath, next, [previousName, normalizedName], scopedServers);
 
     if (!this.reportWriteInput) return normalized;
     return {
@@ -133,8 +134,9 @@ export abstract class McpProvider<
     const scopedServers = await this.readScopedServers(scope, workspacePath);
     const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
     if (removed) {
-      delete scopedServers[normalizedName];
-      await this.writeScopedServers(scope, workspacePath, scopedServers, [normalizedName]);
+      const next = { ...scopedServers };
+      delete next[normalizedName];
+      await this.writeScopedServers(scope, workspacePath, next, [normalizedName], scopedServers);
     }
 
     return { removed, provider: this.provider, name: normalizedName, scope };
@@ -150,6 +152,7 @@ export abstract class McpProvider<
     workspacePath: string,
     servers: Record<string, unknown>,
     changedNames: readonly string[],
+    previous: Record<string, unknown>,
   ): Promise<void>;
 
   protected abstract buildServerConfig(input: UpsertProviderMcpServerInput & Fields, previous?: unknown): Record<string, unknown>;

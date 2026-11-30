@@ -45,6 +45,8 @@ function parsePaneLine(line: string): AgentPane | null {
 
 export class TmuxError extends Error {}
 
+const privateWindowError = 'tmux could not open the terminal window.';
+
 function parseSize(text: string): { width: number; height: number } {
   const [width, height] = text.trim().split('x').map(Number);
   return { width: width || 0, height: height || 0 };
@@ -128,6 +130,7 @@ export function createTmuxService(options: { socketName?: string; session?: stri
 
     async newWindow(input: { cwd: string; name: string; command: string; env?: Record<string, string> }): Promise<AgentPane> {
       const envArgs = Object.entries(input.env ?? {}).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+      const privateFailure = envArgs.length ? privateWindowError : undefined;
       const output = await run([
         'new-window', '-d', '-P', '-F', PANE_FORMAT,
         '-t', `=${sessionName()}:`,
@@ -135,10 +138,14 @@ export function createTmuxService(options: { socketName?: string; session?: stri
         '-c', input.cwd,
         ...envArgs,
         input.command,
-      ]);
+      ]).catch((error: unknown) => {
+        // Child process errors can include the complete argv, including -e values.
+        if (privateFailure) throw new TmuxError(privateFailure);
+        throw error;
+      });
       const pane = parsePaneLine(output.trim());
       if (!pane) {
-        throw new TmuxError(`tmux new-window returned an unexpected line: ${output}`);
+        throw new TmuxError(privateFailure ?? `tmux new-window returned an unexpected line: ${output}`);
       }
       return pane;
     },

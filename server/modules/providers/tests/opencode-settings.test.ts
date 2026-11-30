@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { parse } from 'jsonc-parser';
 
 import { resolveOpenCodeLogin, resolveOpenCodeProfile } from '@/modules/tmux/index.js';
+import type { McpScope } from '@/shared/types.js';
 
 import { OpenCodeMcpProvider } from '../list/opencode/opencode-mcp.provider.js';
 import { OpenCodeProviderAuth, OpenCodeProviderModels } from '../list/opencode/opencode-settings.js';
@@ -95,6 +96,7 @@ test('OpenCode projects installed native model IDs, per-model variants and capab
   const models = new OpenCodeProviderModels(env);
   const result = await models.getModelCatalog({ workspacePath });
   assert.equal(result.models.DEFAULT, model);
+  assert.equal(result.models.PARTIAL, true);
   assert.deepEqual(result.models.OPTIONS.find((option) => option.value === model), {
     value: model, label: 'Harbor Test Model', effort: { values: [{ value: 'eco' }, { value: 'deep' }] },
   });
@@ -156,6 +158,7 @@ test('OpenCode discovers generated variants from a warmed native profile service
   warm();
   const catalog = await new OpenCodeProviderModels(env).getModelCatalog({ workspacePath });
   assert.equal(catalog.models.DEFAULT, model);
+  assert.equal(catalog.models.PARTIAL, undefined);
   assert.deepEqual(catalog.models.OPTIONS.find(({ value }) => value === model)?.effort?.values, [
     { value: 'low' }, { value: 'high' }, { value: 'eco' },
   ]);
@@ -188,7 +191,7 @@ test('OpenCode persists stdio and HTTP MCP in native user and project scopes and
   });
   const grouped = await mcp.listServers({ workspacePath });
   assert.deepEqual(grouped.user.map(({ name, command, args, disabled }) => ({ name, command, args, disabled })), [
-    { name: 'existing', command: 'no-op', args: ['two words'], disabled: true },
+    { name: 'existing', command: 'no-op', args: ['[configured]'], disabled: true },
   ]);
   assert.deepEqual(grouped.project.map(({ name, url, disabled, oauth }) => ({ name, url, disabled, oauth })), [
     { name: 'remote-tools', url: 'http://127.0.0.1:9/mcp', disabled: true, oauth: false },
@@ -225,8 +228,72 @@ test('OpenCode MCP keeps native credentials private and preserves them when the 
   assert.deepEqual(after.headers, { Authorization: 'Bearer fixture-only' });
   assert.deepEqual(after.oauth, { client_secret: 'fixture-only' });
   assert.equal(after.url, 'http://127.0.0.1:9/mcp?token=fixture-only');
-  await mcp.upsertServer({ ...server, workspacePath, previousName: server.name, headers: {}, url: 'http://127.0.0.1:8/mcp' });
+  await mcp.upsertServer({ ...server, workspacePath, previousName: server.name, headers: {}, url: 'http://127.0.0.1:9/mcp?token=replacement' });
   assert.ok(!(await readFile(file, 'utf8')).includes('fixture-only'));
+});
+
+test('OpenCode MCP conceals arbitrary argv and retains credentials only for the unchanged command', nativeTest, async (t) => {
+  const { env, workspacePath, write } = await fixture(t);
+  const file = await write(workspacePath, 'opencode.jsonc', JSON.stringify({
+    mcp: { servers: {
+      shell: { type: 'local', command: ['sh', '-c', 'fixture-private-script'], disabled: true },
+      curl: { type: 'local', command: ['curl', '-H', 'Authorization: Bearer fixture-private-header'], disabled: true },
+      package: { type: 'local', command: ['npx', 'package-a'], environment: { PRIVATE: 'fixture-private-env' }, disabled: true },
+    } },
+  }));
+  const adapter = new OpenCodeMcpProvider(env);
+  const records = await adapter.listServersForScope('project', { workspacePath });
+  assert.ok(!JSON.stringify(records).includes('fixture-private'));
+  assert.deepEqual(records.find(({ name }) => name === 'curl')?.args, ['[configured]', '[configured]']);
+  const packageServer = records.find(({ name }) => name === 'package')!;
+  const same = await adapter.upsertServer({ ...packageServer, previousName: 'package', workspacePath });
+  assert.deepEqual(same.args, ['[configured]']);
+  assert.ok(!JSON.stringify(same).includes('fixture-private'));
+  assert.deepEqual(parse(await readFile(file, 'utf8')).mcp.servers.package, {
+    type: 'local', command: ['npx', 'package-a'], environment: { PRIVATE: 'fixture-private-env' }, disabled: true,
+  });
+  await adapter.upsertServer({ ...packageServer, previousName: 'package', workspacePath, args: ['package-b'] });
+  assert.deepEqual(parse(await readFile(file, 'utf8')).mcp.servers.package, {
+    type: 'local', command: ['npx', 'package-b'], environment: {}, disabled: true,
+  });
+});
+
+test('OpenCode MCP rejects stale native server edits and preserves the external edit', nativeTest, async (t) => {
+  const { env, workspacePath, write } = await fixture(t);
+  const contents = (command: string) => JSON.stringify({ mcp: { servers: {
+    changing: { type: 'local', command: [command], disabled: true },
+  } } });
+  const file = await write(workspacePath, 'opencode.jsonc', contents('original-tool'));
+  class EditingProvider extends OpenCodeMcpProvider {
+    protected override async readScopedServers(scope: McpScope, cwd: string) {
+      const previous = await super.readScopedServers(scope, cwd);
+      await writeFile(file, contents('external-tool'));
+      return previous;
+    }
+  }
+  await assert.rejects(new EditingProvider(env).upsertServer({
+    name: 'changed', previousName: 'changing', workspacePath, transport: 'stdio', command: 'new-tool',
+  }), /changed during/i);
+  assert.deepEqual(parse(await readFile(file, 'utf8')), JSON.parse(contents('external-tool')));
+});
+
+test('OpenCode MCP renames atomically in the owning config when another config cannot be written', {
+  skip: !executable || process.platform !== 'linux' || process.getuid?.() === 0 || executable.endsWith('.exe'),
+}, async (t) => {
+  const { env, workspacePath, write } = await fixture(t);
+  const file = await write(workspacePath, 'opencode.jsonc', '{"mcp":{"servers":{"old":{"type":"local","command":["fixture"],"disabled":true}}}}');
+  const other = await write(workspacePath, '.opencode/opencode.jsonc', '{}');
+  const otherDir = path.dirname(other);
+  await chmod(otherDir, 0o500);
+  try {
+    await new OpenCodeMcpProvider(env).upsertServer({
+      name: 'updated', previousName: 'old', workspacePath, transport: 'stdio', command: 'fixture',
+    });
+  } finally {
+    await chmod(otherDir, 0o700);
+  }
+  assert.deepEqual(Object.keys(parse(await readFile(file, 'utf8')).mcp.servers), ['updated']);
+  assert.equal(await readFile(other, 'utf8'), '{}');
 });
 
 test('OpenCode resolves skill precedence by native paths, invokes @id, and supports flat and nested skills', nativeTest, async (t) => {

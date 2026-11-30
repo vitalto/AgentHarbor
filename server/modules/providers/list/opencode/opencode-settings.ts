@@ -109,7 +109,7 @@ async function readServiceModelCatalog(profile: OpenCodeProfile, cwd: string) {
   const status = (await runNative(profile, cwd, ['service', 'status']))?.trim();
   // A standalone API invocation observes a fresh, uninitialized catalog on v2.4.3.
   // Query the native service only when the selected profile already has one.
-  if (!status || !/^https?:\/\/\S+$/.test(status)) return { models };
+  if (!status || !/^https?:\/\/\S+$/.test(status)) return { models, available: false };
   const location = '?location%5Bdirectory%5D=' + encodeURIComponent(profile.toNativePath(cwd));
   const [snapshot, defaultSnapshot] = await Promise.all(
     ['/api/model', '/api/model/default'].map(async (route) =>
@@ -136,7 +136,7 @@ async function readServiceModelCatalog(profile: OpenCodeProfile, cwd: string) {
   const selection = readObjectRecord(defaultSnapshot);
   const provider = readOptionalString(selection?.providerID);
   const id = readOptionalString(selection?.id);
-  return { models, selected: provider && id ? provider + '/' + id : undefined };
+  return { models, available: Array.isArray(snapshot), selected: provider && id ? provider + '/' + id : undefined };
 }
 
 function modelIds(raw: string | null): string[] {
@@ -181,6 +181,7 @@ export class OpenCodeProviderModels implements IProviderModels {
     }));
     return {
       models: {
+        ...(!service.available || ids.some((id) => !service.models.has(id)) ? { PARTIAL: true } : {}),
         DEFAULT: selected && ids.includes(selected) ? selected : defaultModel,
         OPTIONS: ids.map((value) => {
           const definition = configuration.models.get(value);

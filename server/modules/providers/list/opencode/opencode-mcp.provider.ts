@@ -17,7 +17,13 @@ type Document = { file: string; text: string; servers: Record<string, unknown>; 
 const serversPath = ['mcp', 'servers'];
 const hidden = '[configured]';
 const environmentReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
-const secretArgument = /(?:key|password|passphrase|secret|token|credential|authorization|header)/i;
+let pendingMutation = Promise.resolve();
+
+function configChanged() {
+  return new AppError('OpenCode configuration changed during the edit. Reload it and try again.', {
+    code: 'OPENCODE_CONFIG_CHANGED', statusCode: 409,
+  });
+}
 
 async function readDocument(file: string): Promise<Document> {
   let exists = true;
@@ -63,6 +69,12 @@ async function saveDocument(document: Document, text: string) {
   try {
     const mode = document.exists ? (await stat(target)).mode : 0o600;
     await writeFile(temporary, text, { mode, flag: 'wx' });
+    const current = await readFile(document.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (current !== (document.exists ? document.text : null)
+      || document.exists && await realpath(document.file) !== target) throw configChanged();
     await rename(temporary, target);
   } finally {
     await rm(temporary, { force: true });
@@ -106,17 +118,8 @@ function publicEndpoint(raw: unknown): string | undefined {
   return url.href;
 }
 
-function publicArgs(args: string[]) {
-  return args.map((value, index) => {
-    const key = value.startsWith('-') ? value.split('=', 1)[0] : '';
-    const previous = args[index - 1] ?? '';
-    if (previous.startsWith('-') && !previous.includes('=') && secretArgument.test(previous)
-      && !environmentReference.test(value)) return hidden;
-    if (key && value.includes('=') && secretArgument.test(key) && !environmentReference.test(value.slice(key.length + 1))) {
-      return key + '=' + hidden;
-    }
-    return publicEndpoint(value) ?? value;
-  });
+function opaqueArgs(args: string[]) {
+  return args.map(() => hidden);
 }
 
 function commandParts(value: unknown): string[] {
@@ -131,6 +134,13 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
     super('opencode', ['user', 'project'], ['stdio', 'http']);
   }
 
+  protected override serializeMutation<T>(mutate: () => Promise<T>) {
+    // Multiple adapters and scopes can resolve to the same native config document.
+    const result = pendingMutation.then(mutate);
+    pendingMutation = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   private async documents(scope: McpScope, cwd: string): Promise<Document[]> {
     const profile = await resolveOpenCodeProfile({ cwd, env: this.env });
     if (!profile) throw new AppError('OpenCode CLI is unavailable.', { code: 'OPENCODE_UNAVAILABLE', statusCode: 503 });
@@ -142,11 +152,20 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
     return Object.assign(Object.create(null) as Record<string, unknown>, ...(await this.documents(scope, cwd)).map((item) => item.servers));
   }
 
-  protected async writeScopedServers(scope: McpScope, cwd: string, next: Record<string, unknown>, changedNames: readonly string[]) {
+  protected async writeScopedServers(
+    scope: McpScope, cwd: string, next: Record<string, unknown>, changedNames: readonly string[], previous: Record<string, unknown>,
+  ) {
     const documents = await this.documents(scope, cwd);
     const owners = new Map(documents.flatMap((doc) => Object.keys(doc.servers).map((name) => [name, doc] as const)));
-    const destination = [...documents].reverse().find((doc) => doc.exists) ?? documents[1];
-    for (const doc of documents) {
+    for (const name of changedNames) {
+      if (!isDeepStrictEqual(owners.get(name)?.servers[name], previous[name])) throw configChanged();
+    }
+    const [oldName, newName] = changedNames;
+    const renamedFrom = newName && newName !== oldName ? owners.get(oldName) : undefined;
+    const destination = renamedFrom ?? [...documents].reverse().find((doc) => doc.exists) ?? documents[1];
+    // Commit a rename in its owning file first. Lower-precedence duplicates can
+    // be removed afterward without risking the loss of the original definition.
+    for (const doc of [destination, ...documents.filter((item) => item !== destination)]) {
       let text = doc.text;
       for (const name of new Set(changedNames)) {
         if (!Object.hasOwn(next, name)) {
@@ -167,22 +186,30 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
       const executable = readOptionalString(input.command);
       if (!executable) throw new AppError('command is required for stdio MCP servers.', { code: 'MCP_COMMAND_REQUIRED', statusCode: 400 });
       const previous = commandParts(command);
-      const sameCommand = previous[0] === executable;
-      const previousArgs = sameCommand ? previous.slice(1) : [];
-      const disclosedArgs = publicArgs(previousArgs);
-      const args = input.args?.map((arg, index) => arg === disclosedArgs[index] ? previousArgs[index] : arg) ?? previousArgs;
+      const nextCwd = input.cwd ?? (previous[0] === executable ? cwd : undefined);
+      const sameContext = previous[0] === executable && nextCwd === cwd;
+      const previousArgs = sameContext ? previous.slice(1) : [];
+      const roundTrip = sameContext && isDeepStrictEqual(input.args, opaqueArgs(previousArgs));
+      if (!roundTrip && input.args?.includes(hidden)) {
+        throw new AppError('Re-enter all arguments to change the OpenCode MCP command.', {
+          code: 'OPENCODE_MCP_ARGS_REQUIRED', statusCode: 400,
+        });
+      }
+      const args = roundTrip ? previousArgs : input.args ?? previousArgs;
+      const sameCommand = sameContext && isDeepStrictEqual(args, previousArgs);
       return {
         ...preserved, type: 'local',
         command: [executable, ...args],
         environment: preserveHiddenValues(sameCommand ? environment : undefined, input.env),
-        cwd: input.cwd ?? (sameCommand ? cwd : undefined),
+        cwd: nextCwd,
       };
     }
     if (!endpoint(input.url)) throw new AppError('An absolute HTTP(S) URL is required for OpenCode MCP servers.', { code: 'MCP_URL_REQUIRED', statusCode: 400 });
-    const sameEndpoint = publicEndpoint(url) === publicEndpoint(input.url);
+    const target = publicEndpoint(url) === input.url ? url : input.url;
+    const sameEndpoint = url === target;
     return {
       ...preserved, type: 'remote',
-      url: publicEndpoint(url) === input.url ? url : input.url,
+      url: target,
       headers: preserveHiddenValues(sameEndpoint ? headers : undefined, input.headers),
       oauth: input.oauth ?? (sameEndpoint ? oauth : undefined),
     };
@@ -195,7 +222,7 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
     const common = { provider: 'opencode' as const, scope, name, ...status };
     if (config.type === 'local') {
       const [command, ...args] = commandParts(config.command);
-      return command ? { ...common, transport: 'stdio' as const, command, args: publicArgs(args),
+      return command ? { ...common, transport: 'stdio' as const, command, args: opaqueArgs(args),
         cwd: readOptionalString(config.cwd), env: publicValues(config.environment) } : null;
     }
     if (config.type === 'remote') {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -97,6 +97,30 @@ test('hasSession is false when the server is not running', async () => {
   const missing = createTmuxService({ socketName: `ah-missing-${process.pid}`, session: 'nope' });
   assert.equal(await missing.hasSession(), false);
   assert.deepEqual(await missing.listPanes(), []);
+});
+
+test('tmux window launch errors discard subprocess output containing private environment values', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'ah-tmux-private-env-'));
+  const previousPath = process.env.PATH;
+  process.env.PATH = directory + path.delimiter + previousPath;
+  t.after(() => {
+    process.env.PATH = previousPath;
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const executable = path.join(directory, 'tmux');
+  const window = { cwd: directory, name: 'login', command: 'opencode', env: { OPENCODE_CONFIG_CONTENT: 'fixture-private-value' } };
+  for (const body of [
+    'printf "%s\\n" "$@" >&2\nexit 1',
+    'printf "%s\\n" "$@" | grep "^OPENCODE_CONFIG_CONTENT="',
+  ]) {
+    writeFileSync(executable, '#!/bin/sh\n' + body + '\n', { mode: 0o700 });
+    await assert.rejects(tmux.newWindow(window), { message: 'tmux could not open the terminal window.' });
+  }
+  await assert.rejects(tmux.newWindow({ ...window, env: { OPENCODE_CONFIG_CONTENT: 'fixture-private-value\0' } }), {
+    message: 'tmux could not open the terminal window.',
+  });
 });
 
 test('inside tmux, commands address the server named by $TMUX explicitly', () => {
