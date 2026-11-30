@@ -63,7 +63,10 @@ export async function resolveOpenCodeProfile(options: { cwd?: string; env?: Node
   const source = options.env ?? process.env;
   const executable = source.AH_OPENCODE_CMD?.trim() || 'opencode';
   const windowsInterop = process.platform === 'linux' && /\.exe$/i.test(executable);
+  const pathConfig = { windowsClaude: windowsInterop, wslDistro: process.env.WSL_DISTRO_NAME?.trim() || null };
   const env = nativeEnvironment(source, windowsInterop);
+  // WSL interop uses the server's distro to translate forwarded paths.
+  if (windowsInterop && pathConfig.wslDistro) env.WSL_DISTRO_NAME = pathConfig.wslDistro;
   const reported = new Map<string, string>();
   try {
     for (const line of (await debugPaths(executable, options.cwd, env)).split(/\r?\n/)) {
@@ -83,13 +86,14 @@ export async function resolveOpenCodeProfile(options: { cwd?: string; env?: Node
   const database = reported.get('db') === ':memory:' ? ':memory:' : absolute('db');
   if (!data || !config || !database) return null;
 
-  const pathConfig = { windowsClaude: windowsInterop, wslDistro: source.WSL_DISTRO_NAME?.trim() || null };
   return {
     executable,
     env,
     windowsInterop,
     paths: { data, config, database, home: absolute('home'), cache: absolute('cache'), state: absolute('state') },
-    toLocalPath: (value: string) => toLocalPath(value, pathConfig),
+    toLocalPath: (value: string) => toLocalPath(value, {
+      windowsClaude: windowsInterop, restrictWslDistro: pathConfig.wslDistro,
+    }),
     toNativePath: (value: string) => toClaudePath(value, pathConfig),
   };
 }

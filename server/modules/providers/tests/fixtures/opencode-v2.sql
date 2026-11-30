@@ -65,5 +65,5 @@ INSERT INTO session_part VALUES
    '{"tool":"question","state":{"status":"completed","metadata":{"answers":[["One"]]}}}'),
   ('msg_a', 'ses_alpha', 1, 'text', NULL, 100, 100, '{"text":""}'),
   ('msg_a', 'ses_alpha', 5, 'file', NULL, 100, 100,
-   '{"mime":"text/plain","url":"file:///C:/Work/Alpha/result.txt"}'),
+   '{"mime":"text/plain","url":"file:///C:/Work/Alpha/result.txt","data":"YQ=="}'),
   ('msg_beta', 'ses_beta', 1, 'text', NULL, 100, 100, '{"text":""}');

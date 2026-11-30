@@ -20,6 +20,29 @@ const walUpdate = `
   UPDATE session_part SET data = '{"text":"Второй"}', time_updated = 201 WHERE message_id = 'msg_beta';
   COMMIT;
 `;
+const largeAttachmentSql = `
+  WITH image(body) AS (
+    SELECT printf('%.*c', 13981014, 'A') || '=='
+  )
+  INSERT INTO session_message
+  SELECT 'msg_large', 'ses_alpha', 'user', 3, 100, 100, json_object(
+    'text', '[Image 1] [Image 2]',
+    'files', json_array(
+      json_object('name', 'first.png', 'mime', 'image/png', 'data', body,
+        'source', json_object('type', 'uri', 'uri', 'file:///C:/Work/Alpha/first.png'),
+        'mention', json_object('start', 0, 'end', 9, 'text', '[Image 1]')),
+      json_object('name', 'second.png', 'mime', 'image/png', 'data', body,
+        'mention', json_object('start', 10, 'end', 19, 'text', '[Image 2]'))
+    )
+  ) FROM image;
+`;
+
+const largeFollowingPartSql = `
+  INSERT INTO session_part VALUES (
+    'msg_a', 'ses_alpha', 9, 'text', NULL, 100, 100,
+    json_object('text', printf('%.*c', 17 * 1024 * 1024, 'X'))
+  );
+`;
 
 function localStore(database: string) {
   return createOpenCodeSessionStore({ paths: { database }, windowsInterop: false, toLocalPath: (value) => value });
@@ -28,6 +51,22 @@ function localStore(database: string) {
 function value<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   assert.ok(result.ok, result.ok ? undefined : result.reason);
   return result.value;
+}
+
+async function verifyLargeAttachmentPages(store: ReturnType<typeof createOpenCodeSessionStore>) {
+  const first = value(await store.readMessages('ses_alpha', { limit: 1 }));
+  assert.deepEqual(first.messages.map((message) => message.id), ['msg_z']);
+  assert.deepEqual(first.nextAfter, { seq: 2, id: 'msg_z' });
+  const next = value(await store.readMessages('ses_alpha', { limit: 1, after: first.nextAfter! }));
+  const [message] = next.messages;
+  assert.equal(message.id, 'msg_large');
+  assert.equal(message.data?.text, '[Image 1] [Image 2]');
+  assert.deepEqual(message.data?.files, [
+    { name: 'first.png', mime: 'image/png', source: { type: 'uri', uri: 'file:///C:/Work/Alpha/first.png' },
+      mention: { start: 0, end: 9, text: '[Image 1]' } },
+    { name: 'second.png', mime: 'image/png', mention: { start: 10, end: 19, text: '[Image 2]' } },
+  ]);
+  assert.deepEqual(next.nextAfter, { seq: 3, id: 'msg_large' });
 }
 
 async function createFixture(t: TestContext) {
@@ -79,7 +118,7 @@ test('pages tied messages by native sequence and attaches all ordered parts in t
   assert.deepEqual(first.nextAfter, { seq: 2, id: 'msg_z' });
   assert.equal(first.messages[0].id, 'msg_z');
   assert.deepEqual(first.messages[0].data?.files, [
-    { name: 'pixel.png', data: 'iVBO', mime: 'image/png', source: { type: 'uri', uri: 'file:///C:/Work/Alpha/pixel.png' } },
+    { name: 'pixel.png', mime: 'image/png', source: { type: 'uri', uri: 'file:///C:/Work/Alpha/pixel.png' } },
   ]);
   const second = value(await store.readMessages('ses_alpha', { after: first.nextAfter!, limit: 1 }));
   assert.equal(second.nextAfter, null);
@@ -96,6 +135,13 @@ test('pages tied messages by native sequence and attaches all ordered parts in t
   assert.equal(tool.callId, 'call_fixture');
   assert.deepEqual(tool.data?.state, { status: 'completed', metadata: { answers: [['One']] } });
   assert.equal(file.data?.url, 'file:///C:/Work/Alpha/result.txt');
+  assert.deepEqual(file.data, { mime: 'text/plain', url: 'file:///C:/Work/Alpha/result.txt' });
+});
+
+test('reads metadata from two 10 MiB attachments and leaves the following message for its own page', async (t) => {
+  const { writer, store } = await createFixture(t);
+  writer.exec(largeAttachmentSql + largeFollowingPartSql);
+  await verifyLargeAttachmentPages(store);
 });
 
 test('finds every session with a changed WAL part and re-reads the same native message and part without duplicating entries', async (t) => {
@@ -195,6 +241,9 @@ test('reads an active Windows WAL from WSL with native SQLite and keeps both wor
     linuxReader.close();
   }
   const store = createOpenCodeSessionStore(profile);
+  await commit(largeAttachmentSql + largeFollowingPartSql);
+  await verifyLargeAttachmentPages(store);
+  await commit("DELETE FROM session_part WHERE message_id = 'msg_a' AND ordinal = 9");
   const session = value(await store.readSession('ses_alpha'));
   assert.equal(session?.directory, 'C:/Work/Alpha/worktree');
   assert.equal(session.localDirectory, '/mnt/c/Work/Alpha/worktree');

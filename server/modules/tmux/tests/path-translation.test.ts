@@ -25,6 +25,7 @@ test('toLocalPath maps Windows paths to WSL mounts', () => {
   assert.equal(toLocalPath('C:\\', windowsClaude), '/mnt/c');
   assert.equal(toLocalPath('c:/Users/u/.claude/x.jsonl', windowsClaude), '/mnt/c/Users/u/.claude/x.jsonl');
   assert.equal(toLocalPath('\\\\wsl.localhost\\Ubuntu\\home\\alice', windowsClaude), '/home/alice');
+  assert.equal(toLocalPath('\\\\wsl.localhost\\AnotherDistro\\home\\alice', windowsClaude), '/home/alice');
   assert.equal(toLocalPath('/home/alice', windowsClaude), '/home/alice');
 });
 

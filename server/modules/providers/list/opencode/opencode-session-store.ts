@@ -39,22 +39,18 @@ type SessionRow = {
   project_vcs: string | null;
 };
 
-type MessageRow = {
+type HistoryRow = {
   id: string;
   session_id: string;
   seq: number;
   type: string;
   time_created: number;
   time_updated: number;
-  changed_at: number;
   data: string;
-  part_ordinal: number | null;
-  part_type: string | null;
-  part_call_id: string | null;
-  part_time_created: number | null;
-  part_time_updated: number | null;
-  part_data: string | null;
-};
+} & (
+  { kind: 'message'; changed_at: number; has_more: 0 | 1; ordinal: null; call_id: null }
+  | { kind: 'part'; changed_at: null; has_more: null; ordinal: number; call_id: string | null }
+);
 
 type Profile = Pick<OpenCodeProfile, 'windowsInterop' | 'toLocalPath'> & { paths: { database: string } };
 type MessageCursor = { seq: number; id: string };
@@ -81,6 +77,24 @@ const sessionColumns = `
 const messageChangeTime = `MAX(m.time_updated, COALESCE((
   SELECT MAX(part.time_updated) FROM session_part part WHERE part.session_id = m.session_id AND part.message_id = m.id
 ), 0))`;
+
+// OpenCode stores full image bodies in files[].data. Project file metadata on
+// the writer's OS, before this row can reach the Windows bridge's output cap.
+const messageData = `CASE
+  WHEN NOT json_valid(m.data) THEN m.data
+  WHEN json_type(m.data, '$.files') = 'array' THEN json_set(m.data, '$.files', json((
+    SELECT json_group_array(json(metadata)) FROM (
+      SELECT CASE WHEN file.type = 'object' THEN json_remove(file.value, '$.data')
+        ELSE m.data -> file.fullkey END AS metadata
+      FROM json_each(m.data, '$.files') file ORDER BY file.key
+    )
+  )))
+  ELSE m.data END`;
+
+const partData = `CASE
+  WHEN part.type <> 'file' OR NOT json_valid(part.data) THEN part.data
+  WHEN lower(substr(json_extract(part.data, '$.url'), 1, 5)) = 'data:' THEN json_remove(part.data, '$.data', '$.url')
+  ELSE json_remove(part.data, '$.data') END`;
 
 function pageSize(limit: number | undefined): number {
   return limit === undefined || !Number.isFinite(limit) ? 50 : Math.max(1, Math.min(250, Math.floor(limit)));
@@ -134,7 +148,7 @@ function mapSession(row: SessionRow, toLocalPath: Profile['toLocalPath']) {
   };
 }
 
-function collectMessages(rows: MessageRow[]) {
+function collectMessages(rows: HistoryRow[]) {
   const messages = new Map<string, {
     id: string;
     sessionId: string;
@@ -156,9 +170,8 @@ function collectMessages(rows: MessageRow[]) {
     }[];
   }>();
   for (const row of rows) {
-    let message = messages.get(row.id);
-    if (!message) {
-      message = {
+    if (row.kind === 'message') {
+      messages.set(row.id, {
         id: row.id,
         sessionId: row.session_id,
         seq: row.seq,
@@ -168,20 +181,17 @@ function collectMessages(rows: MessageRow[]) {
         changedAt: row.changed_at,
         data: parseData(row.data),
         parts: [],
-      };
-      messages.set(row.id, message);
-    }
-    if (row.part_ordinal !== null && row.part_type !== null
-      && row.part_time_created !== null && row.part_time_updated !== null) {
-      message.parts.push({
+      });
+    } else {
+      messages.get(row.id)?.parts.push({
         messageId: row.id,
         sessionId: row.session_id,
-        ordinal: row.part_ordinal,
-        type: row.part_type,
-        callId: row.part_call_id,
-        timeCreated: row.part_time_created,
-        timeUpdated: row.part_time_updated,
-        data: parseData(row.part_data),
+        ordinal: row.ordinal,
+        type: row.type,
+        callId: row.call_id,
+        timeCreated: row.time_created,
+        timeUpdated: row.time_updated,
+        data: parseData(row.data),
       });
     }
   }
@@ -258,6 +268,8 @@ export function createOpenCodeSessionStore(profile: Profile) {
       return { ok: true, value: row ? mapSession(row, profile.toLocalPath) : null } as const;
     },
 
+    // Native timestamps can predate commit. Reconcile a periodic full scan or
+    // observed TUI changes independently of the inclusive timestamp filter.
     async listSessions(options: { afterId?: string; changedSince?: number; limit?: number } = {}) {
       const limit = pageSize(options.limit);
       const after = options.afterId ?? '';
@@ -289,29 +301,34 @@ export function createOpenCodeSessionStore(profile: Profile) {
       const params: Parameters = [sessionId];
       if (after) params.push(after.seq, after.id);
       if (changedSince !== undefined) params.push(changedSince);
-      params.push(limit + 1);
-      // Paginate whole messages before joining parts. One SQLite statement sees one
-      // snapshot even if the native CLI writes between paginated reads.
-      const result = await query<MessageRow>(`
-        WITH page AS (
-          SELECT m.id, m.session_id, m.seq, m.type, m.time_created, m.time_updated, m.data,
-            ${messageChangeTime} AS changed_at
+      params.push(limit + 1, limit, limit);
+      // Look ahead using only IDs and timestamps. Hydrate visible messages and
+      // their parts once each, all within the same SQLite snapshot.
+      const result = await query<HistoryRow>(`
+        WITH candidates AS (
+          SELECT m.id, m.session_id, m.seq, ${messageChangeTime} AS changed_at
           FROM session_message m
           WHERE m.session_id = ?
             ${after ? 'AND (m.seq, m.id) > (?, ?)' : ''}
             ${changedSince === undefined ? '' : `AND ${messageChangeTime} >= ?`}
           ORDER BY m.seq, m.id LIMIT ?
+        ), page AS (
+          SELECT * FROM candidates ORDER BY seq, id LIMIT ?
         )
-        SELECT page.*, part.ordinal AS part_ordinal, part.type AS part_type, part.call_id AS part_call_id,
-          part.time_created AS part_time_created, part.time_updated AS part_time_updated, part.data AS part_data
-        FROM page LEFT JOIN session_part part ON part.session_id = page.session_id AND part.message_id = page.id
-        ORDER BY page.seq, page.id, part.ordinal
+        SELECT 'message' AS kind, page.id, page.session_id, page.seq, m.type,
+          m.time_created, m.time_updated, page.changed_at, ${messageData} AS data,
+          (SELECT COUNT(*) FROM candidates) > ? AS has_more, NULL AS ordinal, NULL AS call_id
+        FROM page JOIN session_message m ON m.id = page.id
+        UNION ALL
+        SELECT 'part', page.id, page.session_id, page.seq, part.type,
+          part.time_created, part.time_updated, NULL, ${partData}, NULL, part.ordinal, part.call_id
+        FROM page JOIN session_part part ON part.session_id = page.session_id AND part.message_id = page.id
+        ORDER BY seq, id, kind, ordinal
       `, params);
       if (!result.ok) return result;
-      const page = collectMessages(result.value);
-      const messages = page.slice(0, limit);
-      const last = messages[limit - 1];
-      const nextAfter = page.length > limit ? { seq: last.seq, id: last.id } : null;
+      const messages = collectMessages(result.value);
+      const last = messages.at(-1);
+      const nextAfter = last && result.value[0]?.has_more ? { seq: last.seq, id: last.id } : null;
       return { ok: true, value: { messages, nextAfter } } as const;
     },
   };
