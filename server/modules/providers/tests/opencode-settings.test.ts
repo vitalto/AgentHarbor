@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -194,7 +194,7 @@ test('OpenCode persists stdio and HTTP MCP in native user and project scopes and
     { name: 'existing', command: 'no-op', args: ['[configured]'], disabled: true },
   ]);
   assert.deepEqual(grouped.project.map(({ name, url, disabled, oauth }) => ({ name, url, disabled, oauth })), [
-    { name: 'remote-tools', url: 'http://127.0.0.1:9/mcp', disabled: true, oauth: false },
+    { name: 'remote-tools', url: 'http://127.0.0.1:9/[configured]', disabled: true, oauth: false },
   ]);
   if (process.platform === 'linux' && !executable?.endsWith('.exe')) {
     warm();
@@ -213,23 +213,45 @@ test('OpenCode MCP keeps native credentials private and preserves them when the 
   const { env, workspacePath, write } = await fixture(t);
   const file = await write(workspacePath, 'opencode.jsonc', JSON.stringify({
     mcp: { servers: { remote: {
-      type: 'remote', url: 'http://127.0.0.1:9/mcp?token=fixture-only', disabled: true,
+      type: 'remote', url: 'http://fixture-only:fixture-only@127.0.0.1:9/mcp/fixture-only?token=fixture-only', disabled: true,
       headers: { Authorization: 'Bearer fixture-only', Explicit: '{env:VISIBLE_NAME}' },
       oauth: { client_secret: 'fixture-only' },
     } } },
   }));
   const mcp = new OpenCodeMcpProvider(env);
   const [server] = await mcp.listServersForScope('project', { workspacePath });
-  assert.equal(server.url, 'http://127.0.0.1:9/mcp');
+  assert.equal(server.url, 'http://127.0.0.1:9/[configured]');
   assert.deepEqual(server.headers, { Explicit: '{env:VISIBLE_NAME}' });
   assert.ok(!JSON.stringify(server).includes('fixture-only'));
   await mcp.upsertServer({ ...server, workspacePath, previousName: server.name, headers: {} });
   const after = parse(await readFile(file, 'utf8')).mcp.servers.remote;
   assert.deepEqual(after.headers, { Authorization: 'Bearer fixture-only' });
   assert.deepEqual(after.oauth, { client_secret: 'fixture-only' });
-  assert.equal(after.url, 'http://127.0.0.1:9/mcp?token=fixture-only');
+  assert.equal(after.url, 'http://fixture-only:fixture-only@127.0.0.1:9/mcp/fixture-only?token=fixture-only');
   await mcp.upsertServer({ ...server, workspacePath, previousName: server.name, headers: {}, url: 'http://127.0.0.1:9/mcp?token=replacement' });
   assert.ok(!(await readFile(file, 'utf8')).includes('fixture-only'));
+});
+
+test('OpenCode MCP refuses a rename across duplicate configs before changing either file', nativeTest, async (t) => {
+  const { env, workspacePath, write } = await fixture(t);
+  const lowerText = '{"mcp":{"servers":{"old":{"type":"local","command":["lower"],"disabled":true}}}}';
+  const ownerText = '{"mcp":{"servers":{"old":{"type":"local","command":["owner"],"disabled":true}}}}';
+  const lower = await write(workspacePath, 'opencode.jsonc', lowerText);
+  const owner = await write(workspacePath, '.opencode/opencode.jsonc', ownerText);
+  const adapter = new OpenCodeMcpProvider(env);
+  const input = { name: 'updated', previousName: 'old', workspacePath, transport: 'stdio' as const, command: 'owner' };
+  if (process.platform !== 'win32') await chmod(workspacePath, 0o500);
+  try {
+    await assert.rejects(adapter.upsertServer(input), /multiple configuration files/i);
+    assert.equal(await readFile(lower, 'utf8'), lowerText);
+    assert.equal(await readFile(owner, 'utf8'), ownerText);
+  } finally {
+    if (process.platform !== 'win32') await chmod(workspacePath, 0o700);
+  }
+  await writeFile(lower, '{}');
+  await adapter.upsertServer(input);
+  assert.deepEqual(Object.keys(parse(await readFile(owner, 'utf8')).mcp.servers), ['updated']);
+  assert.equal(await readFile(lower, 'utf8'), '{}');
 });
 
 test('OpenCode MCP conceals arbitrary argv and retains credentials only for the unchanged command', nativeTest, async (t) => {
@@ -336,10 +358,20 @@ test('OpenCode prepares the exact CLI and profile for an interactive terminal lo
   const inlineConfig = '{"experimental":{"fixture":"local-settings"}}';
   const login = await resolveOpenCodeLogin({ cwd: workspacePath, env: { ...env, OPENCODE_CLI_CONFIG_CONTENT: inlineConfig } });
   assert.ok(login);
-  assert.ok(login.command.includes(executable!));
-  assert.match(login.command, /'--standalone' 'auth' 'login'$/);
-  assert.ok(!login.command.includes(inlineConfig));
-  assert.equal(login.env.OPENCODE_CLI_CONFIG_CONTENT, inlineConfig);
-  assert.equal(login.env.OPENCODE_DB, env.OPENCODE_DB);
+  assert.match(login.profileId, /^[0-9a-f]{16}$/);
+  assert.ok(!Object.hasOwn(login, 'env'));
+  if (process.platform !== 'win32') {
+    let launcher = '';
+    await assert.rejects(login.launch(async (command) => {
+      assert.ok(!command.includes(inlineConfig));
+      launcher = /^exec '\/bin\/sh' '([^']+)'$/.exec(command)?.[1] ?? '';
+      assert.ok(launcher);
+      assert.equal((await stat(launcher)).mode & 0o777, 0o600);
+      assert.match(await readFile(launcher, 'utf8'), /'--standalone' 'auth' 'login'/);
+      throw Error(inlineConfig);
+    }), { message: 'OpenCode could not launch the terminal.' });
+    assert.ok(launcher);
+    await assert.rejects(stat(launcher), { code: 'ENOENT' });
+  }
   assert.match(native('auth', 'login', '--help'), /connect an integration/i);
 });

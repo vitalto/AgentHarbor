@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -10,8 +11,13 @@ import { createOpenCodeWindows } from '../index.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
-test('terminal binds the submitted native message, retains local edits, and rejects a replaced holder', async (t) => {
+test('terminal binds the submitted native message, retains local edits, and rejects a replaced holder', {
+  skip: process.platform === 'win32',
+}, async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ah-opencode-owner-'));
+  const executable = path.join(tmp, "OpenCode fixture's executable");
+  const privateValue = "fixture's literal $HOME and newline\nтест";
+  await fs.writeFile(executable, '#!/bin/sh\nprintf "%s\\000%s\\000%s" "$OPENCODE_CLI_CONFIG_CONTENT" "$AH_OPENCODE_OBSERVER_DIR" "$OPENCODE_CONFIG_CONTENT"\n', { mode: 0o700 });
   const config = path.join(tmp, 'cli.json');
   await fs.writeFile(config, '{ "plugins": ["local-plugin"], // user\n "prompt":{"other":true} }');
   const tmux = createTmuxService({ socketName: 'unused' });
@@ -31,14 +37,23 @@ test('terminal binds the submitted native message, retains local edits, and reje
     shell ? '  ┃  Shell' : '  ┃  Build · Test model', '  ╹▀▀▀▀', '  footer']);
   const tmuxOptions = new Map<string, string>();
   t.mock.method(tmux, 'listPanes', async () => launched ? [pane] : []);
-  t.mock.method(tmux, 'newWindow', async ({ env }: { env: Record<string, string> }) => {
+  t.mock.method(tmux, 'newWindow', async ({ command, env }: { command: string; env?: Record<string, string> }) => {
+    assert.equal(env, undefined);
+    assert.ok(!command.includes('fixture'));
+    const launcher = /^exec '\/bin\/sh' '([^']+)'$/.exec(command)?.[1] ?? '';
+    assert.ok(launcher);
+    assert.equal((await fs.stat(launcher)).mode & 0o777, 0o600);
+    const [configContent, directory, environmentValue] = execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' }).split('\0');
+    await assert.rejects(fs.stat(launcher), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.dirname(launcher)), { code: 'ENOENT' });
+    assert.equal(environmentValue, privateValue);
     launched = true;
-    const inline = JSON.parse(env.OPENCODE_CLI_CONFIG_CONTENT);
+    const inline = JSON.parse(configContent);
     assert.equal(inline.plugins[0], 'local-plugin');
     assert.ok(inline.plugins[1].startsWith('file:'));
     assert.deepEqual(inline.prompt, { paste: 'full', other: true });
     assert.equal(inline.inlineOnly, 12);
-    dir = env.AH_OPENCODE_OBSERVER_DIR;
+    dir = directory;
     tag = path.basename(dir);
     publishing = publish();
     return pane;
@@ -77,7 +92,7 @@ test('terminal binds the submitted native message, retains local edits, and reje
     await publishing;
     await fs.rm(tmp, { recursive: true, force: true });
   });
-  const native = { executable: '/test/opencode', env: { OPENCODE_CLI_CONFIG_CONTENT: '{"inlineOnly":12}' },
+  const native = { executable, env: { OPENCODE_CLI_CONFIG_CONTENT: '{"inlineOnly":12}', OPENCODE_CONFIG_CONTENT: privateValue },
     windowsInterop: false, paths: { config: tmp, database: tmp + '/db', data: tmp, home: tmp, state: tmp, cache: tmp },
     toNativePath: (v: string) => v, toLocalPath: (v: string) => v };
   const opts = { tmux, stateDir: tmp, resolveProfile: async () => native };

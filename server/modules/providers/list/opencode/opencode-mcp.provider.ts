@@ -16,6 +16,7 @@ type Document = { file: string; text: string; servers: Record<string, unknown>; 
 
 const serversPath = ['mcp', 'servers'];
 const hidden = '[configured]';
+const hiddenEndpointPath = '/' + hidden;
 const environmentReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
 let pendingMutation = Promise.resolve();
 
@@ -109,13 +110,7 @@ function endpoint(raw: unknown): URL | null {
 
 function publicEndpoint(raw: unknown): string | undefined {
   const url = endpoint(raw);
-  if (!url) return undefined;
-  if (!url.username && !url.password && !url.search && !url.hash) return String(raw);
-  url.username = '';
-  url.password = '';
-  url.search = '';
-  url.hash = '';
-  return url.href;
+  return url ? url.origin + hiddenEndpointPath : undefined;
 }
 
 function opaqueArgs(args: string[]) {
@@ -161,10 +156,15 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
       if (!isDeepStrictEqual(owners.get(name)?.servers[name], previous[name])) throw configChanged();
     }
     const [oldName, newName] = changedNames;
-    const renamedFrom = newName && newName !== oldName ? owners.get(oldName) : undefined;
+    const renaming = newName && newName !== oldName;
+    if (renaming && documents.filter((doc) => Object.hasOwn(doc.servers, oldName)).length > 1) {
+      throw new AppError('This MCP server is defined in multiple configuration files. Remove the duplicate before renaming.', {
+        code: 'OPENCODE_MCP_DUPLICATE_CONFIG', statusCode: 409,
+      });
+    }
+    const renamedFrom = renaming ? owners.get(oldName) : undefined;
     const destination = renamedFrom ?? [...documents].reverse().find((doc) => doc.exists) ?? documents[1];
-    // Commit a rename in its owning file first. Lower-precedence duplicates can
-    // be removed afterward without risking the loss of the original definition.
+    // A rename changes both keys in one atomic replacement of the owning file.
     for (const doc of [destination, ...documents.filter((item) => item !== destination)]) {
       let text = doc.text;
       for (const name of new Set(changedNames)) {
@@ -204,8 +204,15 @@ export class OpenCodeMcpProvider extends McpProvider<'opencode', NativeFields> {
         cwd: nextCwd,
       };
     }
-    if (!endpoint(input.url)) throw new AppError('An absolute HTTP(S) URL is required for OpenCode MCP servers.', { code: 'MCP_URL_REQUIRED', statusCode: 400 });
-    const target = publicEndpoint(url) === input.url ? url : input.url;
+    const requestedUrl = endpoint(input.url);
+    if (!requestedUrl) throw new AppError('An absolute HTTP(S) URL is required for OpenCode MCP servers.', { code: 'MCP_URL_REQUIRED', statusCode: 400 });
+    const roundTrip = publicEndpoint(url) === input.url;
+    if (!roundTrip && requestedUrl.pathname === hiddenEndpointPath) {
+      throw new AppError('Enter the complete URL to change the OpenCode MCP endpoint.', {
+        code: 'OPENCODE_MCP_URL_REQUIRED', statusCode: 400,
+      });
+    }
+    const target = roundTrip ? url : input.url;
     const sameEndpoint = url === target;
     return {
       ...preserved, type: 'remote',

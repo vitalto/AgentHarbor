@@ -9,8 +9,7 @@ import { parse, type ParseError } from 'jsonc-parser';
 import { findApplicationRoot } from '@/shared/index.js';
 
 import { readAgentConfig } from './agent-config.js';
-import { quoteForShell } from './agent-launch.js';
-import { openCodeTerminalEnvironment, resolveOpenCodeProfile, type OpenCodeProfile } from './opencode-cli.js';
+import { openCodeTerminalEnvironment, resolveOpenCodeProfile, withOpenCodeTerminalLaunch, type OpenCodeProfile } from './opencode-cli.js';
 import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
 
 type Target = { appId: string; cwd: string; sessionId: string | null };
@@ -214,9 +213,13 @@ export function createOpenCodeWindows(options: {
     try {
       await fs.writeFile(path.join(location, 'request'), '', { mode: 0o600 });
       const args = [profile.executable, '--standalone', ...(target.sessionId ? ['--session', target.sessionId] : [])];
-      const pane = await tmux.newWindow({ cwd, name: 'opencode-' + target.appId, command: 'exec ' + args.map(quoteForShell).join(' '), env: await launchEnv(profile, location, target.sessionId) });
-      h = { ...target, cwd, pane, generation, windows, nativeCwd, initialSessionId: target.sessionId };
-      await tmux.setWindowOption(pane.windowId, tag, JSON.stringify(meta(h)));
+      h = await withOpenCodeTerminalLaunch(args, await launchEnv(profile, location, target.sessionId), async (command) => {
+        const pane = await tmux.newWindow({ cwd, name: 'opencode-' + target.appId, command });
+        // Retain the pane for cleanup if it never consumes the launcher.
+        h = { ...target, cwd, pane, generation, windows, nativeCwd, initialSessionId: target.sessionId };
+        return h;
+      });
+      await tmux.setWindowOption(h.pane.windowId, tag, JSON.stringify(meta(h)));
       const end = Date.now() + 15_000;
       do {
         const s = await snapshot(h);
