@@ -11,6 +11,7 @@ type AuthenticatedRequest = express.Request & { user?: { id?: number | string } 
 const STATUS_BY_ERROR_CODE: Record<string, number> = {
   SESSION_NOT_FOUND: 404,
   RUN_IN_PROGRESS: 409,
+  INPUT_NOT_SUBMITTED: 409,
 };
 
 function readOptionalString(value: unknown): string | undefined {
@@ -23,16 +24,21 @@ export function createChatRouter(dependencies: ChatWebSocketDependencies): expre
 
   router.post('/sessions/:sessionId/messages', asyncHandler(async (request, response) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const content = readOptionalString(body.content);
-    if (!content) {
+    const content = typeof body.content === 'string' ? body.content : '';
+    if (!content.trim()) {
       throw new AppError('content must be a non-empty string.', { code: 'CONTENT_REQUIRED', statusCode: 400 });
     }
 
+    const clientMessageId = body.clientMessageId;
+    if (clientMessageId !== undefined && (typeof clientMessageId !== 'string' || !clientMessageId || clientMessageId.length > 128)) {
+      throw new AppError('Invalid client message ID.', { code: 'INVALID_CLIENT_MESSAGE_ID', statusCode: 400 });
+    }
     const result = await sendWithoutSocket(
       (request as AuthenticatedRequest).user?.id ?? null,
       {
         sessionId: request.params.sessionId,
         content,
+        clientMessageId,
         options: { model: readOptionalString(body.model), effort: readOptionalString(body.effort) },
       },
       dependencies,

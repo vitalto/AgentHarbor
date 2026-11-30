@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import express, { type NextFunction, type Request, type Response } from 'express';
+
+import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeInputDigest } from '@/modules/providers/index.js';
+import { createChatRouter } from '@/modules/websocket/chat.routes.js';
+import { AppError } from '@/shared/utils.js';
 import { sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -96,5 +103,31 @@ test('an unknown session is reported, not created', async () => {
     const result = await sendWithoutSocket(1, { sessionId: 'missing', content: 'hello' }, dependencies);
     assert.equal('code' in result && result.code, 'SESSION_NOT_FOUND');
     assert.equal(recorded.runs.length, 0);
+  });
+});
+
+test('HTTP retries resolve the existing native input receipt without submitting again', async () => {
+  await withSession({ busy: false }, async (recorded, dependencies) => {
+    const id = 'native-rest-retry';
+    const clientMessageId = 'retry-one';
+    const content = '  preserve whitespace  ';
+    sessionsDb.createAppSession(id, 'opencode', '/fixture');
+    openCodeDb.admit(id, clientMessageId, openCodeInputDigest(content));
+    openCodeDb.accept(id, clientMessageId, 'native-user');
+    const app = express();
+    app.use(express.json(), createChatRouter(dependencies));
+    app.use((error: AppError, _request: Request, response: Response, _next: NextFunction) => {
+      response.status(error.statusCode).json({ code: error.code });
+    });
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/sessions/${id}/messages`;
+      const send = (text: string) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientMessageId, content: text }) });
+      assert.equal((await send(content)).status, 202);
+      assert.equal((await send('different')).status, 409);
+      assert.deepEqual(recorded.runs, []);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   });
 });
