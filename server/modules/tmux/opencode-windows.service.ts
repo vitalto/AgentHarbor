@@ -10,7 +10,7 @@ import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import { findApplicationRoot } from '@/shared/index.js';
 import type { OpenCodePendingDialog, OpenCodeSelection, OpenCodeSelectionSnapshot } from '@/shared/types.js';
 
-import { releaseOpenCodeAttachments, stageOpenCodeAttachments } from './opencode-attachments.js';
+import { isExactOpenCodeFileOption, releaseOpenCodeAttachments, stageOpenCodeAttachments } from './opencode-attachments.js';
 import { readAgentConfig } from './agent-config.js';
 import { chooseOpenCodeDialog } from './opencode-dialog-control.js';
 import { readOpenCodeDialog } from './opencode-dialog.js';
@@ -350,25 +350,35 @@ export function createOpenCodeWindows(options: {
             // A bracketed path paste is plain text. An actual @ key opens OpenCode's file picker.
             await tmux.sendKeys(h.pane.paneId, ['@']);
             await waitForDraft(prefix, prefix + '@');
-            await verify(prefix + '@');
-            await tmux.sendKeys(h.pane.paneId, [file.relative]);
-            const query = prefix + '@' + file.relative;
-            await waitForDraft(prefix + '@', query);
-            const until = Date.now() + 8000;
-            for (;;) {
+            // OpenCode 2.4 caches its project listing for ten seconds and refreshes it on another search.
+            // Add letters periodically so a warm pane can find the new copy without deleting any composer text.
+            const name = [...path.posix.basename(file.relative)];
+            const terms = [name.slice(0, -6).join(''), ...name.slice(-6)];
+            let query = prefix + '@';
+            const checkOption = async () => {
               const state = await verify(query);
-              const rows = await tmux.capturePane(h.pane.paneId);
-              // The menu ends one border row above the focused editor. Enter is safe only with one exact result.
-              const option = (row: string | undefined) => /^\s*┃\s*([^┃]+?)\s*┃/.exec(row ?? '')?.[1].trim();
-              const last = state.editor!.y - 2;
-              if (option(rows[last]) === file.relative && !option(rows[last - 1])) break;
-              if (Date.now() >= until) throw Error('Exact file picker row unavailable.');
-              await sleep();
+              if (state.turn !== start.turn || state.lastUser?.id !== start.lastUser?.id) throw Error('OpenCode conversation changed during attachment selection.');
+              return isExactOpenCodeFileOption(await tmux.capturePane(h.pane.paneId), state.editor!.y, file.relative);
+            };
+            for (const part of terms) {
+              await verify(query);
+              await tmux.sendKeys(h.pane.paneId, [part], true);
+              await waitForDraft(query, query + part);
+              query += part;
+              const until = Date.now() + 2500;
+              let found = await checkOption();
+              while (!found && Date.now() < until) {
+                await sleep();
+                found = await checkOption();
+              }
+              if (found) break;
             }
             await assertOwned(h);
+            if (!await checkOption()) throw Error('Exact file picker row unavailable.');
             await tmux.sendKeys(h.pane.paneId, ['Enter']);
-            await waitForDraft(query, query + ' ');
-            prefix = query + ' ';
+            const mention = prefix + '@' + file.relative + ' ';
+            await waitForDraft(query, mention);
+            prefix = mention;
           }
         } catch (error) {
           throw Error('OpenCode did not accept attachment ' + file.display + '. ' + (error instanceof Error ? error.message : ''));

@@ -205,9 +205,9 @@ export function createTmuxService(options: { socketName?: string; session?: stri
       await run(['paste-buffer', '-p', '-d', '-b', bufferName, '-t', paneId]);
     },
 
-    async sendKeys(paneId: string, keys: string[]): Promise<void> {
+    async sendKeys(paneId: string, keys: string[], literal = false): Promise<void> {
       if (keys.length > 0) {
-        await run(['send-keys', '-t', paneId, ...keys]);
+        await run(['send-keys', '-t', paneId, ...(literal ? ['-l', '--'] : []), ...keys]);
       }
     },
 

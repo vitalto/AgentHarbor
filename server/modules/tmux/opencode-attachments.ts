@@ -7,6 +7,12 @@ import { getGlobalImageAssetsDir, isImageAttachmentDescriptor, type ChatAttachme
 type OwnedFile = { name: string; ino: string; created?: string; modified?: string };
 type Staging = { directory: string; dev: string; ino: string; files: OwnedFile[] };
 
+/** The native picker places the final result two rows above the focused composer. */
+export function isExactOpenCodeFileOption(rows: string[], editorY: number, relative: string) {
+  const option = (row: string | undefined) => /^\s*┃\s*([^┃]+?)\s*┃/.exec(row ?? '')?.[1].trim();
+  return option(rows[editorY - 2]) === relative && !option(rows[editorY - 3]);
+}
+
 async function removeOwnedCopies(cwd: string, stage: Staging) {
   if (!/^ah-upload-[a-zA-Z0-9]{6}$/.test(stage.directory)) throw Error('Invalid OpenCode attachment directory.');
   const directory = path.join(cwd, stage.directory);
@@ -84,6 +90,8 @@ export async function stageOpenCodeAttachments(cwd: string, owner: string, descr
   const directory = await fs.mkdtemp(path.join(cwd, 'ah-upload-')).catch(() => {
     throw Error('Cannot stage OpenCode attachment in this project: ' + inputs[0].display);
   });
+  // The picker refreshes the project index when its query changes. Give each ordinary upload a unique basename.
+  for (const file of inputs) if (!file.image) file.name = path.basename(directory).slice(-6) + '-' + file.name;
   const identity = await fs.stat(directory, { bigint: true });
   const staging: Staging = { directory: path.basename(directory), dev: String(identity.dev), ino: String(identity.ino), files: [] };
   const manifest = path.join(owner, 'attachments.json');

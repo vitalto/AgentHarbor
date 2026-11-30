@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { releaseOpenCodeAttachments, stageOpenCodeAttachments } from '../opencode-attachments.js';
+import { isExactOpenCodeFileOption, releaseOpenCodeAttachments, stageOpenCodeAttachments } from '../opencode-attachments.js';
 
 test('OpenCode staging only cleans its own copy and rejects a substituted upload', { skip: process.platform === 'win32' }, async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ah-upload-test-'));
@@ -57,4 +57,14 @@ test('OpenCode staging only cleans its own copy and rejects a substituted upload
   await assert.rejects(stageOpenCodeAttachments(cwd, owner, [selected]), /Selected note.txt/);
   assert.deepEqual(await fs.readdir(owner), ['attachments.json.tmp']);
   assert.equal(await fs.readFile(manifest + '.tmp', 'utf8'), 'user replacement');
+});
+
+test('OpenCode picker requires one complete staged path in the result row above the composer', () => {
+  const relative = 'ah-upload-Fx9as1/Fx9as1-2-Заметка_дня.txt';
+  const row = (value: string) => '  ┃ ' + value + '   ┃';
+  assert.equal(isExactOpenCodeFileOption(['', row(relative), '', 'composer'], 3, relative), true);
+  for (const other of [relative.slice(1), 'other/' + relative, relative + '.bak', 'other/' + path.basename(relative)]) {
+    assert.equal(isExactOpenCodeFileOption(['', row(other), '', 'composer'], 3, relative), false);
+  }
+  assert.equal(isExactOpenCodeFileOption([row('other'), row(relative), '', 'composer'], 3, relative), false);
 });
