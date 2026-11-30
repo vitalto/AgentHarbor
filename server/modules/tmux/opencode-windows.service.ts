@@ -10,7 +10,7 @@ import { findApplicationRoot } from '@/shared/index.js';
 
 import { readAgentConfig } from './agent-config.js';
 import { quoteForShell } from './agent-launch.js';
-import { resolveOpenCodeProfile, type OpenCodeProfile } from './opencode-cli.js';
+import { openCodeTerminalEnvironment, resolveOpenCodeProfile, type OpenCodeProfile } from './opencode-cli.js';
 import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
 
 type Target = { appId: string; cwd: string; sessionId: string | null };
@@ -59,10 +59,7 @@ async function launchEnv(profile: OpenCodeProfile, dir: string, sessionId: strin
   if (!Array.isArray(plugins)) throw Error('Invalid OpenCode CLI plugin list.');
   const windows = profile.windowsInterop || process.platform === 'win32';
   const observer = pathToFileURL(profile.toNativePath(path.join(appRoot, 'bin', 'agentharbor-opencode-tui-observer')), { windows }).href + '/';
-  const env: Record<string, string> = {};
-  for (const [k,v] of Object.entries(profile.env)) {
-    if (v !== undefined && (/^(?:OPENCODE_|XDG_)/.test(k) || ['PATH', 'TMP', 'TEMP', 'TMPDIR', 'WSLENV'].includes(k))) env[k] = v;
-  }
+  const env = openCodeTerminalEnvironment(profile);
   env.TERM = 'xterm-256color';
   env.AH_OPENCODE_OBSERVER_DIR = dir;
   env.AH_OPENCODE_SESSION_ID = sessionId ?? '';

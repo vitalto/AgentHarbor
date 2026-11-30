@@ -1,6 +1,5 @@
 import path from 'node:path';
 
-import type { IProviderMcp } from '@/shared/interfaces.js';
 import type { LLMProvider, McpScope, McpTransport, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -22,14 +21,18 @@ const normalizeServerName = (name: string): string => {
 /**
  * Shared MCP provider for provider-specific config readers/writers.
  */
-export abstract class McpProvider implements IProviderMcp {
+export abstract class McpProvider<
+  Provider extends string = LLMProvider,
+  Fields extends object = Record<never, never>,
+> {
   private pendingMutation = Promise.resolve();
-  protected readonly provider: LLMProvider;
+  protected readonly provider: Provider;
   protected readonly supportedScopes: McpScope[];
   protected readonly supportedTransports: McpTransport[];
+  protected readonly reportWriteInput: boolean = true;
 
   protected constructor(
-    provider: LLMProvider,
+    provider: Provider,
     supportedScopes: McpScope[],
     supportedTransports: McpTransport[],
   ) {
@@ -38,8 +41,8 @@ export abstract class McpProvider implements IProviderMcp {
     this.supportedTransports = supportedTransports;
   }
 
-  async listServers(options?: { workspacePath?: string }): Promise<Record<McpScope, ProviderMcpServer[]>> {
-    const grouped: Record<McpScope, ProviderMcpServer[]> = {
+  async listServers(options?: { workspacePath?: string }): Promise<Record<McpScope, (Omit<ProviderMcpServer, 'provider'> & { provider: Provider } & Fields)[]>> {
+    const grouped: Awaited<ReturnType<McpProvider<Provider, Fields>['listServers']>> = {
       user: [],
       local: [],
       project: [],
@@ -55,7 +58,7 @@ export abstract class McpProvider implements IProviderMcp {
   async listServersForScope(
     scope: McpScope,
     options?: { workspacePath?: string },
-  ): Promise<ProviderMcpServer[]> {
+  ) {
     if (!this.supportedScopes.includes(scope)) {
       return [];
     }
@@ -64,7 +67,7 @@ export abstract class McpProvider implements IProviderMcp {
     const scopedServers = await this.readScopedServers(scope, workspacePath);
     return Object.entries(scopedServers)
       .map(([name, rawConfig]) => this.normalizeServerConfig(scope, name, rawConfig))
-      .filter((entry): entry is ProviderMcpServer => entry !== null);
+      .filter((entry) => entry !== null);
   }
 
   // A user's local and global scopes can share a config file. Keep each read-modify-write together.
@@ -74,11 +77,11 @@ export abstract class McpProvider implements IProviderMcp {
     return result;
   }
 
-  upsertServer(input: UpsertProviderMcpServerInput): Promise<ProviderMcpServer> {
+  upsertServer(input: UpsertProviderMcpServerInput & Fields) {
     return this.serializeMutation(() => this.writeServer(input));
   }
 
-  private async writeServer(input: UpsertProviderMcpServerInput): Promise<ProviderMcpServer> {
+  private async writeServer(input: UpsertProviderMcpServerInput & Fields) {
     const scope = input.scope ?? 'project';
     this.assertScopeAndTransport(scope, input.transport);
 
@@ -93,10 +96,14 @@ export abstract class McpProvider implements IProviderMcp {
       throw new AppError('Another MCP server already uses this name.', { code: 'MCP_NAME_CONFLICT', statusCode: 409 });
     }
     const config = this.buildServerConfig(input, scopedServers[previousName]);
+    const normalized = this.normalizeServerConfig(scope, normalizedName, config);
+    if (!normalized) throw new AppError('Invalid MCP server configuration.', { code: 'MCP_CONFIG_INVALID', statusCode: 400 });
     if (previousName !== normalizedName) delete scopedServers[previousName];
-    await this.writeScopedServers(scope, workspacePath, { ...scopedServers, [normalizedName]: config });
+    await this.writeScopedServers(scope, workspacePath, { ...scopedServers, [normalizedName]: config }, [previousName, normalizedName]);
 
+    if (!this.reportWriteInput) return normalized;
     return {
+      ...normalized,
       provider: this.provider,
       name: normalizedName,
       scope,
@@ -127,7 +134,7 @@ export abstract class McpProvider implements IProviderMcp {
     const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
     if (removed) {
       delete scopedServers[normalizedName];
-      await this.writeScopedServers(scope, workspacePath, scopedServers);
+      await this.writeScopedServers(scope, workspacePath, scopedServers, [normalizedName]);
     }
 
     return { removed, provider: this.provider, name: normalizedName, scope };
@@ -142,15 +149,16 @@ export abstract class McpProvider implements IProviderMcp {
     scope: McpScope,
     workspacePath: string,
     servers: Record<string, unknown>,
+    changedNames: readonly string[],
   ): Promise<void>;
 
-  protected abstract buildServerConfig(input: UpsertProviderMcpServerInput, previous?: unknown): Record<string, unknown>;
+  protected abstract buildServerConfig(input: UpsertProviderMcpServerInput & Fields, previous?: unknown): Record<string, unknown>;
 
   protected abstract normalizeServerConfig(
     scope: McpScope,
     name: string,
     rawConfig: unknown,
-  ): ProviderMcpServer | null;
+  ): (Omit<ProviderMcpServer, 'provider'> & { provider: Provider } & Fields) | null;
 
   protected assertScope(scope: McpScope): void {
     if (!this.supportedScopes.includes(scope)) {

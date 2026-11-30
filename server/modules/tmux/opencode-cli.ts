@@ -4,6 +4,8 @@ import spawn from 'cross-spawn';
 
 import { toClaudePath, toLocalPath } from '@/modules/tmux/path-translation.js';
 
+import { quoteForShell } from './agent-launch.js';
+
 const pathVariables = new Set([
   'OPENCODE_DB', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_TEST_HOME',
   'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
@@ -100,3 +102,20 @@ export async function resolveOpenCodeProfile(options: { cwd?: string; env?: Node
 
 /** Used by the providers history adapter to accept the profile resolved by the tmux module. */
 export type OpenCodeProfile = NonNullable<Awaited<ReturnType<typeof resolveOpenCodeProfile>>>;
+
+/** Gives the OpenCode chat and login terminals the same native profile selectors. */
+export function openCodeTerminalEnvironment(profile: OpenCodeProfile): Record<string, string> {
+  return Object.fromEntries(Object.entries(profile.env).flatMap(([key, value]) =>
+    value !== undefined && (/^(?:OPENCODE_|XDG_)/.test(key) || ['PATH', 'TMP', 'TEMP', 'TMPDIR', 'WSLENV'].includes(key))
+      ? [[key, value]] : []));
+}
+
+/** Gives the Shell login modal a native terminal invocation. The environment is server-side only. */
+export async function resolveOpenCodeLogin(options?: Parameters<typeof resolveOpenCodeProfile>[0]) {
+  const profile = await resolveOpenCodeProfile(options);
+  if (!profile) return null;
+  return {
+    command: 'exec ' + [profile.executable, '--standalone', 'auth', 'login'].map(quoteForShell).join(' '),
+    env: openCodeTerminalEnvironment(profile),
+  };
+}

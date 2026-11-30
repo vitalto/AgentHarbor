@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 
-import type { IProviderSkills } from '@/shared/interfaces.js';
 import type {
   LLMProvider,
   ProviderSkillCreateInput,
@@ -42,8 +41,9 @@ type PendingSkillInstall = {
     targetPath: string;
     content: string | Buffer;
   }>;
-  skill: ProviderSkill;
 };
+
+type ScopedSkill<Provider extends string> = Omit<ProviderSkill, 'provider'> & { provider: Provider };
 
 const resolveSkillSupportingFilePath = (
   skillDirectoryPath: string,
@@ -85,17 +85,17 @@ const resolveSkillSupportingFilePath = (
 /**
  * Shared skills provider for provider-specific skill source discovery.
  */
-export abstract class SkillsProvider implements IProviderSkills {
-  protected readonly provider: LLMProvider;
+export abstract class SkillsProvider<Provider extends string = LLMProvider> {
+  protected readonly provider: Provider;
 
-  protected constructor(provider: LLMProvider) {
+  protected constructor(provider: Provider) {
     this.provider = provider;
   }
 
-  async listSkills(options?: ProviderSkillListOptions): Promise<ProviderSkill[]> {
+  async listSkills(options?: ProviderSkillListOptions): Promise<ScopedSkill<Provider>[]> {
     const workspacePath = resolveWorkspacePath(options?.workspacePath);
     const sources = await this.getSkillSources(workspacePath);
-    const skills: ProviderSkill[] = [];
+    const skills: ScopedSkill<Provider>[] = [];
 
     for (const source of sources) {
       const skillFiles = await findProviderSkillMarkdownFiles(source.rootDir, {
@@ -127,7 +127,7 @@ export abstract class SkillsProvider implements IProviderSkills {
     return skills;
   }
 
-  async addSkills(input: ProviderSkillCreateInput): Promise<ProviderSkill[]> {
+  async addSkills(input: ProviderSkillCreateInput): Promise<ScopedSkill<Provider>[]> {
     const globalSkillSource = await this.getGlobalSkillSource();
     if (!globalSkillSource) {
       throw new AppError(`${this.provider} does not support managed global skills.`, {
@@ -144,7 +144,7 @@ export abstract class SkillsProvider implements IProviderSkills {
     }
 
     const seenSkillPaths = new Set<string>();
-    const pendingInstalls: PendingSkillInstall[] = [];
+    const pendingInstalls: (PendingSkillInstall & { skill: ScopedSkill<Provider> })[] = [];
 
     for (const [index, entry] of input.entries.entries()) {
       const content = typeof entry.content === 'string' ? entry.content.trim() : '';
@@ -201,9 +201,7 @@ export abstract class SkillsProvider implements IProviderSkills {
         seenSupportingPaths.add(file.targetPath);
       }
 
-      const command = globalSkillSource.commandForSkill
-        ? globalSkillSource.commandForSkill(definition.name)
-        : `${globalSkillSource.commandPrefix ?? '/'}${definition.name}`;
+      const command = this.getInstalledSkillCommand(globalSkillSource, definition.name, resolvedDirectoryName);
 
       pendingInstalls.push({
         skillDirectoryPath,
@@ -239,7 +237,7 @@ export abstract class SkillsProvider implements IProviderSkills {
 
   async removeSkill(
     input: ProviderSkillRemoveInput,
-  ): Promise<{ removed: boolean; provider: LLMProvider; directoryName: string }> {
+  ): Promise<{ removed: boolean; provider: Provider; directoryName: string }> {
     const globalSkillSource = await this.getGlobalSkillSource();
     if (!globalSkillSource) {
       throw new AppError(`${this.provider} does not support managed global skills.`, {
@@ -280,6 +278,10 @@ export abstract class SkillsProvider implements IProviderSkills {
   }
 
   protected abstract getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]>;
+
+  protected getInstalledSkillCommand(source: ProviderSkillSource, name: string, _directoryName: string): string {
+    return source.commandForSkill ? source.commandForSkill(name) : `${source.commandPrefix ?? '/'}${name}`;
+  }
 
   protected async getGlobalSkillSource(): Promise<ProviderSkillSource | null> {
     return null;

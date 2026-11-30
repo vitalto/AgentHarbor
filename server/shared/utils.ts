@@ -1107,11 +1107,12 @@ export function addUniqueProviderSkillSource(
  */
 export async function findProviderSkillMarkdownFiles(
   rootDir: string,
-  options: { recursive?: boolean } = {},
+  options: { recursive?: boolean; layout?: 'opencode' } = {},
 ): Promise<string[]> {
   const skillFiles: string[] = [];
+  const openCode = options.layout === 'opencode';
 
-  const collectRecursive = async (dirPath: string): Promise<void> => {
+  const collectRecursive = async (dirPath: string, depth = 0): Promise<void> => {
     let entries;
     try {
       entries = await readdir(dirPath, { withFileTypes: true });
@@ -1119,24 +1120,33 @@ export async function findProviderSkillMarkdownFiles(
       return;
     }
 
-    try {
-      const skillPath = path.join(dirPath, 'SKILL.md');
-      const skillStats = await stat(skillPath);
-      if (skillStats.isFile()) {
-        skillFiles.push(skillPath);
+    if (!openCode || entries.some(({ name }) => name === 'SKILL.md')) {
+      try {
+        const skillPath = path.join(dirPath, 'SKILL.md');
+        const skillStats = await stat(skillPath);
+        if (skillStats.isFile()) {
+          skillFiles.push(skillPath);
+          if (openCode) return;
+        }
+      } catch {
+        // Directories without SKILL.md are expected while walking plugin trees.
       }
-    } catch {
-      // Directories without SKILL.md are expected while walking plugin trees.
     }
 
     for (const entry of entries) {
+      if (openCode && (entry.name.startsWith('.') || entry.name === 'node_modules')) continue;
+      if (openCode && depth === 0 && entry.name.endsWith('.md') && (entry.isFile() || entry.isSymbolicLink())) {
+        const file = path.join(dirPath, entry.name);
+        if ((await stat(file).catch(() => null))?.isFile()) skillFiles.push(file);
+      }
+      if (openCode && depth === 6) continue;
       if (entry.isDirectory() || entry.isSymbolicLink()) {
-        await collectRecursive(path.join(dirPath, entry.name));
+        await collectRecursive(path.join(dirPath, entry.name), depth + 1);
       }
     }
   };
 
-  if (options.recursive) {
+  if (options.recursive || openCode) {
     await collectRecursive(rootDir);
     return skillFiles.sort((left, right) => left.localeCompare(right));
   }
