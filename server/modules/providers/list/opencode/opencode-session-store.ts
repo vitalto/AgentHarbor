@@ -295,10 +295,11 @@ export function createOpenCodeSessionStore(profile: Profile) {
       return { ok: true, value: { sessions, nextAfterId } } as const;
     },
 
-    async readMessages(sessionId: string, options: { after?: MessageCursor; changedSince?: number; limit?: number } = {}) {
+    async readMessages(sessionId: string, options: { after?: MessageCursor; fromUserId?: string; changedSince?: number; limit?: number } = {}) {
       const limit = pageSize(options.limit);
       const { after, changedSince } = options;
       const params: Parameters = [sessionId];
+      if (options.fromUserId) params.push(sessionId, options.fromUserId);
       if (after) params.push(after.seq, after.id);
       if (changedSince !== undefined) params.push(changedSince);
       params.push(limit + 1, limit, limit);
@@ -309,6 +310,7 @@ export function createOpenCodeSessionStore(profile: Profile) {
           SELECT m.id, m.session_id, m.seq, ${messageChangeTime} AS changed_at
           FROM session_message m
           WHERE m.session_id = ?
+            ${options.fromUserId ? "AND m.seq >= (SELECT seq FROM session_message WHERE session_id=? AND id=? AND type='user')" : ''}
             ${after ? 'AND (m.seq, m.id) > (?, ?)' : ''}
             ${changedSince === undefined ? '' : `AND ${messageChangeTime} >= ?`}
           ORDER BY m.seq, m.id LIMIT ?

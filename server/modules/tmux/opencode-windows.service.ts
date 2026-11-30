@@ -46,7 +46,7 @@ function jsonConfig(text: string) {
   return config as Record<string, unknown>;
 }
 
-async function launchEnv(profile: OpenCodeProfile, dir: string, sessionId: string | null) {
+async function launchEnv(profile: OpenCodeProfile, dir: string, target: Target) {
   const configDir = profile.toLocalPath(profile.paths.config);
   const disk = await fs.readFile(path.join(configDir, 'cli.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return '{}';
@@ -61,11 +61,12 @@ async function launchEnv(profile: OpenCodeProfile, dir: string, sessionId: strin
   const env = openCodeTerminalEnvironment(profile);
   env.TERM = 'xterm-256color';
   env.AH_OPENCODE_OBSERVER_DIR = dir;
-  env.AH_OPENCODE_SESSION_ID = sessionId ?? '';
+  env.AH_OPENCODE_SESSION_ID = target.sessionId ?? '';
+  env.AH_OPENCODE_APP_SESSION_ID = target.appId;
   env.OPENCODE_CLI_CONFIG_CONTENT = JSON.stringify({ ...inline, plugins: [...plugins.filter(p => p !== observer), observer],
     prompt: { ...Object(diskConfig.prompt), ...Object(inline.prompt), paste: 'full' } });
   if (profile.windowsInterop) {
-    const keys = ['AH_OPENCODE_OBSERVER_DIR', 'AH_OPENCODE_SESSION_ID', 'OPENCODE_CLI_CONFIG_CONTENT', 'TMUX_PANE', 'TERM'];
+    const keys = ['AH_OPENCODE_APP_SESSION_ID', 'AH_OPENCODE_OBSERVER_DIR', 'AH_OPENCODE_SESSION_ID', 'OPENCODE_CLI_CONFIG_CONTENT', 'TMUX_PANE', 'TERM'];
     env.WSLENV = [...(env.WSLENV ?? '').split(':').filter(e => e && !keys.includes(e.split('/')[0])), ...keys.map(
       k => k === 'AH_OPENCODE_OBSERVER_DIR' && dir.startsWith('/') && !dir.startsWith('//') ? k + '/p' : k,
     )].join(':');
@@ -213,7 +214,7 @@ export function createOpenCodeWindows(options: {
     try {
       await fs.writeFile(path.join(location, 'request'), '', { mode: 0o600 });
       const args = [profile.executable, '--standalone', ...(target.sessionId ? ['--session', target.sessionId] : [])];
-      h = await withOpenCodeTerminalLaunch(args, await launchEnv(profile, location, target.sessionId), async (command) => {
+      h = await withOpenCodeTerminalLaunch(args, await launchEnv(profile, location, target), async (command) => {
         const pane = await tmux.newWindow({ cwd, name: 'opencode-' + target.appId, command });
         // Retain the pane for cleanup if it never consumes the launcher.
         h = { ...target, cwd, pane, generation, windows, nativeCwd, initialSessionId: target.sessionId };
@@ -272,7 +273,7 @@ export function createOpenCodeWindows(options: {
     if (!onRoute(h, s) || (epoch !== undefined && epoch !== s.routeEpoch)) throw Error('OpenCode terminal switched sessions.');
     if (s.activity !== 'idle' || s.draft !== expected) throw Error('OpenCode composer is busy or its draft changed.');
   }
-  async function send(h: Holder, input: string) {
+  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number) => void) {
     const text = input.replace(/\r\n?/g, '\n');
     if (!text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
     return exclusive(h, async () => {
@@ -295,6 +296,7 @@ export function createOpenCodeWindows(options: {
       ready(h, beforeEnter, expected, start.routeEpoch);
       await composerFooter(h, beforeEnter);
       await assertOwned(h);
+      beforeSubmit?.(beforeEnter.cursor);
       await tmux.sendKeys(h.pane.paneId, ['Enter']);
       const timeout = Date.now() + 8000;
       do {
@@ -362,7 +364,20 @@ export function createOpenCodeWindows(options: {
       await removeFiles(dir(h));
     });
   }
-  return { ensure, find, send, observe, abort, close };
+  async function listAppIds() {
+    const ids = new Set<string>();
+    for (const pane of await tmux.listPanes()) {
+      if (pane.dead) continue;
+      const raw = await tmux.readWindowOption(pane.windowId, tag).catch(() => null);
+      if (!raw) continue;
+      try {
+        const owner = JSON.parse(raw);
+        if (typeof owner.appId === 'string' && owner.paneId === pane.paneId) ids.add(owner.appId);
+      } catch { /* Unrelated tmux metadata. */ }
+    }
+    return [...ids];
+  }
+  return { ensure, find, send, observe, abort, close, listAppIds };
 }
 
 /** Shared by providers and terminal/websocket callers to serialize input to each owned pane. */

@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { openCodeProfileFor } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
 import { readCodexUsage } from '@/modules/providers/list/codex/codex-usage.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { toClaudePath } from '@/modules/tmux/index.js';
@@ -32,6 +34,7 @@ type TokenUsageResult = {
   total?: number;
   inputTokens: number;
   outputTokens: number;
+  reasoningTokens?: number;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
   cacheTokens?: number;
@@ -243,6 +246,17 @@ export function createProviderTokenUsageService(
         };
       }
 
+      if (session.provider === 'opencode') {
+        let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, reasoning = 0;
+        if (session.provider_session_id) {
+          const profile = await openCodeProfileFor(sessionId, session.project_path ?? undefined);
+          const result = await createOpenCodeSessionStore(profile).readSession(session.provider_session_id);
+          if (!result.ok || !result.value) throw new AppError('OpenCode usage is unavailable.', { code: 'OPENCODE_USAGE_UNAVAILABLE', statusCode: 503 });
+          ({ input, output, cacheRead, cacheWrite, reasoning } = result.value.tokens);
+        }
+        return { used: input + output + reasoning + cacheRead + cacheWrite, inputTokens: input, outputTokens: output,
+          reasoningTokens: reasoning, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite, breakdown: { input, output } };
+      }
       const providerSessionId = session.provider_session_id || sessionId;
 
       let sessionFilePath = session.jsonl_path;

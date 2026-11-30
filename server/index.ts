@@ -12,6 +12,7 @@ import cors from 'cors';
 import { AppError, findApplicationRoot, getModuleDirectory, terminalTextStyles } from '@/shared/utils.js';
 import {
     closeSessionsWatcher,
+    openCodeTerminal,
     initializeSessionsWatcher,
     providerRuntimeService,
     sessionsService,
@@ -130,28 +131,33 @@ startApiErrorRetries();
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
 const codexMonitor = createCodexTerminalMonitor((id) => chatRunRegistry.isProcessing(id));
+const isOpenCodeSession = (id: string) => sessionsDb.getSessionById(id)?.provider === 'opencode';
 const isCodexSession = (id: string) => sessionsDb.getSessionById(id)?.provider === 'codex';
 const chatGateway: ChatWebSocketDependencies = {
     runtime: providerRuntimeService,
     terminal: {
         attachViewers: (sessionId) => {
+            for (const socket of openCodeTerminal.viewers(sessionId)) chatRunRegistry.attachConnection(sessionId, socket);
             for (const socket of codexMonitor.viewers(sessionId)) chatRunRegistry.attachConnection(sessionId, socket);
         },
         watch: (sessionId, socket) => {
-            if (isCodexSession(sessionId)) codexMonitor.watch(sessionId, socket);
+            if (isOpenCodeSession(sessionId)) openCodeTerminal.watch(sessionId, socket);
+            else if (isCodexSession(sessionId)) codexMonitor.watch(sessionId, socket);
             else if (sessionsDb.getSessionById(sessionId)?.provider === 'claude') sessionMonitor.watch(sessionId, socket);
         },
         unwatchSocket: (socket) => {
             sessionMonitor.unwatchSocket(socket);
             codexMonitor.unwatchSocket(socket);
+            openCodeTerminal.unwatch(socket);
         },
         focusQuestions: async (sessionId, open) => isCodexSession(sessionId) && codexMonitor.focusQuestions(sessionId, open),
         chooseOption: (sessionId, optionIndex, freeText, codexQuestionId) => isCodexSession(sessionId)
           ? codexMonitor.chooseOption(sessionId, optionIndex, codexQuestionId)
-          : codexQuestionId ? Promise.resolve(false) : sessionMonitor.chooseOption(sessionId, optionIndex, freeText),
-        switchQuestion: async (sessionId, step) => !isCodexSession(sessionId) && sessionMonitor.switchQuestion(sessionId, step),
-        sendKeys: (sessionId, keys) => (isCodexSession(sessionId) ? codexMonitor : sessionMonitor).sendKeys(sessionId, keys),
+          : codexQuestionId || isOpenCodeSession(sessionId) ? Promise.resolve(false) : sessionMonitor.chooseOption(sessionId, optionIndex, freeText),
+        switchQuestion: async (sessionId, step) => !isOpenCodeSession(sessionId) && !isCodexSession(sessionId) && sessionMonitor.switchQuestion(sessionId, step),
+        sendKeys: (sessionId, keys) => isOpenCodeSession(sessionId) ? Promise.resolve(false) : (isCodexSession(sessionId) ? codexMonitor : sessionMonitor).sendKeys(sessionId, keys),
         typeWhileBusy: async (sessionId, text, attachments) => {
+            if (isOpenCodeSession(sessionId)) return false;
             if (isCodexSession(sessionId)) {
                 return steerCodexTurn(sessionId, text, attachments);
             }

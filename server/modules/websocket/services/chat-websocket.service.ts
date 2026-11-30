@@ -2,8 +2,8 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeInputDigest, openCodeTerminal, providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
@@ -202,6 +202,10 @@ async function handleChatSend(
     return;
   }
 
+  if (resolved.provider === 'opencode') {
+    await queueOpenCodeSend(ws, userId, resolved, data, dependencies);
+    return;
+  }
   const activeRun = chatRunRegistry.getRun(resolved.sessionId);
   if (activeRun?.status === 'running') {
     // Claude's TUI queues input typed while it works, so a busy session takes the message too.
@@ -231,7 +235,7 @@ type ResolvedSendTarget = {
 type SendTargetError = { code: string; error: string };
 
 function acknowledgeSubmittedInput(run: NonNullable<ReturnType<typeof chatRunRegistry.getRun>>, clientMessageId: unknown) {
-  if (typeof clientMessageId !== 'string' || !/^[0-9a-f]{32}$/.test(clientMessageId)) return;
+  if (typeof clientMessageId !== 'string' || (run.provider === 'opencode' ? clientMessageId.length > 128 : !/^[0-9a-f]{32}$/.test(clientMessageId))) return;
   run.writer.send(createNormalizedMessage({
     kind: 'input_submitted', provider: run.provider, sessionId: run.appSessionId, clientMessageId,
   }));
@@ -302,6 +306,8 @@ export async function sendWithoutSocket(
     return target;
   }
 
+  if (target.provider === 'opencode') return queueOpenCodeSend(null, userId, target, data, dependencies);
+
   if (chatRunRegistry.isProcessing(sessionId)) {
     const content = typeof data.content === 'string' ? data.content : '';
     if (await dependencies.terminal?.typeWhileBusy(sessionId, content, { images: [], files: [] })) {
@@ -312,6 +318,56 @@ export async function sendWithoutSocket(
 
   void dispatchRun(null, userId, sessionId, target.session, data, dependencies);
   return { delivery: 'started' };
+}
+
+// The native composer only accepts idle input. Keep one FIFO per application conversation.
+const openCodeQueues = new Map<string, Promise<void>>();
+const openCodePendingIds = new Map<string, Set<WebSocket>>();
+
+async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number | null,
+  target: ResolvedSendTarget, data: AnyRecord, dependencies: ChatWebSocketDependencies): Promise<SocketlessSendResult> {
+  const { sessionId } = target;
+  const id = typeof data.clientMessageId === 'string' ? data.clientMessageId : null;
+  const key = JSON.stringify([sessionId, id]);
+  const digest = openCodeInputDigest(typeof data.content === 'string' ? data.content : '');
+  const reject = (error: string) => {
+    if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId);
+    return { code: 'INPUT_NOT_SUBMITTED', error };
+  };
+  if (data.clientMessageId !== undefined && (!id || id.length > 128)) return reject('Invalid client message ID.');
+  if (id) {
+    const prior = openCodeDb.input(sessionId, id);
+    if (prior) {
+      if (prior.digest !== digest) return reject('This input ID already belongs to a different prompt.');
+      if (prior.native_message_id || prior.generation && !openCodePendingIds.has(key) && await openCodeTerminal.reconcileInput(sessionId, id)) {
+        if (ws) sendJson(ws, createNormalizedMessage({ kind: 'input_submitted', provider: 'opencode', sessionId, clientMessageId: id }));
+        return { delivery: 'started' };
+      }
+      const awaiting = openCodePendingIds.get(key);
+      if (awaiting) {
+        if (ws) awaiting.add(ws);
+        return { delivery: 'queued' };
+      }
+      if (prior.generation) return reject('OpenCode has not confirmed the earlier submission.');
+      openCodeDb.forgetUnsent(sessionId, id);
+    }
+    if (!openCodeDb.admit(sessionId, id, digest)) return reject('This input ID is already reserved.');
+    openCodePendingIds.set(key, new Set());
+  }
+  const previous = openCodeQueues.get(sessionId);
+  const task = (previous ?? Promise.resolve()).then(async () => {
+    const current = sessionsDb.getSessionById(sessionId);
+    if (!current) return;
+    await dispatchRun(ws, userId, sessionId, current, data, dependencies);
+  }).catch(error => { reject(error instanceof Error ? error.message : 'OpenCode input failed.'); }).finally(() => {
+    if (id) {
+      if (!openCodeDb.input(sessionId, id)?.generation) openCodeDb.forgetUnsent(sessionId, id);
+      openCodePendingIds.delete(key);
+    }
+    if (openCodeQueues.get(sessionId) === task) openCodeQueues.delete(sessionId);
+  });
+  openCodeQueues.set(sessionId, task);
+  return { delivery: previous ? 'queued' : 'started' };
 }
 
 /**
@@ -358,10 +414,10 @@ async function dispatchRun(
   // Record what this turn runs with so reopening the session later restores the
   // same model and reasoning effort, and so the resume path has a
   // session-scoped model answer to use.
-  if (typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
+  if (provider !== 'opencode' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
     providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
   }
-  if (typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
+  if (provider !== 'opencode' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
     providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
   }
 
@@ -376,7 +432,15 @@ async function dispatchRun(
   const runtimeOptions: AnyRecord = {
     ...clientOptions,
     ...extraRuntimeOptions,
-    onInputSubmitted: () => acknowledgeSubmittedInput(run, data.clientMessageId),
+    clientMessageId: data.clientMessageId,
+    onInputSubmitted: () => {
+      if (provider === 'opencode' && typeof data.clientMessageId === 'string') {
+        for (const waiting of openCodePendingIds.get(JSON.stringify([sessionId, data.clientMessageId])) ?? []) {
+          if (waiting.readyState === WS_OPEN_STATE) run.writer.updateWebSocket(waiting);
+        }
+      }
+      acknowledgeSubmittedInput(run, data.clientMessageId);
+    },
     // Attachments are re-validated server-side: only direct children of the
     // global upload store may reach provider runtimes or their file tools.
     attachments: verifiedAttachments.all,
@@ -463,6 +527,15 @@ async function handleChatAbort(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
+  if (sessionsDb.getSessionById(sessionId)?.provider === 'opencode') {
+    try {
+      if (!await dependencies.runtime.abort('opencode', sessionId)) throw Error('OpenCode has no verified active turn.');
+      if (run?.status === 'running') chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+    } catch (error) {
+      sendProtocolError(ws, 'TUI_NOT_AVAILABLE', error instanceof Error ? error.message : 'OpenCode interrupt unavailable.', sessionId);
+    }
+    return;
+  }
   if (!run || run.status !== 'running') {
     sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
     return;
@@ -530,11 +603,11 @@ async function handleChatStopTask(
  * This single message replaces the old `check-session-status`,
  * `get-pending-permissions`, and Claude-only writer reconnect flows.
  */
-function handleChatSubscribe(
+async function handleChatSubscribe(
   ws: WebSocket,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
-): void {
+): Promise<void> {
   const targets = Array.isArray(data.sessions) ? data.sessions : [];
 
   for (const target of targets) {
@@ -558,7 +631,9 @@ function handleChatSubscribe(
     dependencies.terminal?.watch(sessionId, ws);
 
     const run = chatRunRegistry.getRun(sessionId);
-    const isProcessing = chatRunRegistry.isProcessing(sessionId);
+    const native = sessionsDb.getSessionById(sessionId)?.provider === 'opencode';
+    const activity = native ? await openCodeTerminal.activity(sessionId) : undefined;
+    const isProcessing = chatRunRegistry.isProcessing(sessionId) || activity === 'active' || activity === 'waiting';
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -580,7 +655,8 @@ function handleChatSubscribe(
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
       pendingPermissions,
-      submittedInputIds: run?.events.filter(event => event.kind === 'input_submitted').map(event => event.clientMessageId) ?? [],
+      ...(activity && { activity, canInterrupt: activity === 'active' }),
+      submittedInputIds: native ? openCodeDb.accepted(sessionId) : run?.events.filter(event => event.kind === 'input_submitted').map(event => event.clientMessageId) ?? [],
       timestamp: new Date().toISOString(),
     });
 
@@ -665,7 +741,7 @@ export function handleChatConnection(
           await handleChatStopTask(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          handleChatSubscribe(ws, data, dependencies);
+          await handleChatSubscribe(ws, data, dependencies);
           return;
         case 'chat.permission-response':
           handlePermissionResponse(data, dependencies);

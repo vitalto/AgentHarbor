@@ -5,10 +5,12 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
+import { openCodeTerminal } from '@/modules/providers/index.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import {
   getCodexCliConfig,
   ensureCodexWindow,
+  resolveOpenCodeLogin,
   getAgentConfig,
   startAgentWindow,
   toLocalPath,
@@ -30,7 +32,7 @@ type ShellIncomingMessage = {
 
 type ShellTmuxGateway = {
   /** Resolves as soon as the window exists, even while Claude is still starting (trust dialog etc.). */
-  ensureAgentWindow: (appSessionId: string) => Promise<{ pane: AgentPane }>;
+  ensureAgentWindow: (appSessionId: string) => Promise<{ pane: AgentPane; ownedPaneId?: string }>;
   hasSession: () => Promise<boolean>;
   listPanes: () => Promise<AgentPane[]>;
   newWindow: (input: { cwd: string; name: string; command: string; env?: Record<string, string> }) => Promise<AgentPane>;
@@ -46,7 +48,11 @@ type ShellWebSocketDependencies = {
 };
 
 const defaultTmuxGateway: ShellTmuxGateway = {
-  ensureAgentWindow: (id) => sessionsDb.getSessionById(id)?.provider === 'codex' ? ensureCodexWindow(id) : startAgentWindow(id),
+  ensureAgentWindow: (id) => {
+    const provider = sessionsDb.getSessionById(id)?.provider;
+    if (provider === 'opencode') return openCodeTerminal.ensure(id).then(holder => ({ pane: holder.pane, ownedPaneId: holder.pane.paneId }));
+    return provider === 'codex' ? ensureCodexWindow(id) : startAgentWindow(id);
+  },
   hasSession: () => tmuxService.hasSession(),
   listPanes: () => tmuxService.listPanes(),
   newWindow: (input) => tmuxService.newWindow(input),
@@ -90,13 +96,14 @@ function viewerEnvironment(): NodeJS.ProcessEnv {
  * (the phone). destroy-unattached removes it as soon as this viewer detaches.
  * `-u`: the browser terminal is UTF-8 whatever the server's locale is.
  */
-function buildViewerArgs(gateway: ShellTmuxGateway, windowId: string, viewerName: string): string[] {
+function buildViewerArgs(gateway: ShellTmuxGateway, windowId: string, viewerName: string, paneId?: string): string[] {
   return [
     '-u',
     ...gateway.socketArgs(),
     'new-session', '-t', gateway.sessionName(), '-s', viewerName,
     ';', 'set-option', 'destroy-unattached', 'on',
     ';', 'select-window', '-t', windowId,
+    ...(paneId ? [';', 'select-pane', '-t', paneId] : []),
   ];
 }
 
@@ -129,6 +136,11 @@ async function closeShellWindowIfIdle(gateway: ShellTmuxGateway, windowId: strin
 async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, loginProvider?: string): Promise<string> {
   let name = plainShellWindowName(cwd);
   let env: Record<string, string> | undefined;
+  const login = loginProvider === 'opencode' ? await resolveOpenCodeLogin({ cwd }) : null;
+  if (loginProvider === 'opencode') {
+    if (!login) throw Error('OpenCode CLI is unavailable.');
+    name = `sh:login:opencode:${login.profileId}`;
+  }
   if (loginProvider === 'codex') {
     const { executable, env: profile } = getCodexCliConfig();
     env = {
@@ -150,6 +162,10 @@ async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, lo
     if (existing) {
       return existing.windowId;
     }
+    if (login) {
+      try { return (await login.launch(command => gateway.newWindow({ cwd, name, command }))).windowId; }
+      catch { throw Error('Unable to open the OpenCode login terminal.'); }
+    }
     const created = await gateway.newWindow({ cwd, name, command: LOGIN_SHELL_COMMAND, ...(env && { env }) });
     return created.windowId;
   })();
@@ -164,21 +180,21 @@ async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, lo
 async function resolveTargetWindow(
   message: ShellIncomingMessage,
   gateway: ShellTmuxGateway,
-): Promise<string> {
+): Promise<{ windowId: string; paneId?: string }> {
   const sessionId = readString(message.sessionId);
   if (sessionId && message.isPlainShell !== true) {
     if (!SAFE_SESSION_ID_PATTERN.test(sessionId)) {
       throw new Error('Invalid session ID');
     }
     const pane = await gateway.ensureAgentWindow(sessionId);
-    return pane.pane.windowId;
+    return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId };
   }
 
   if (!(await gateway.hasSession())) {
     throw new Error(`tmux session "${gateway.sessionName()}" is not running.`);
   }
   const cwd = toLocalPath(readString(message.projectPath), getAgentConfig()) || os.homedir();
-  return ensurePlainShellWindow(gateway, cwd, message.loginProvider);
+  return { windowId: await ensurePlainShellWindow(gateway, cwd, message.loginProvider) };
 }
 
 /**
@@ -216,13 +232,14 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
     let spawned: IPty;
     let windowId: string;
     try {
-      windowId = await resolveTargetWindow(message, gateway);
+      const target = await resolveTargetWindow(message, gateway);
+      windowId = target.windowId;
       if (socketClosed || generation !== initGeneration) {
         return;
       }
       const viewerName = `ah-v-${randomBytes(4).toString('hex')}`;
       // The window keeps its own working directory; the viewer client only needs one that exists.
-      spawned = spawnPty('tmux', buildViewerArgs(gateway, windowId, viewerName), {
+      spawned = spawnPty('tmux', buildViewerArgs(gateway, windowId, viewerName, target.paneId), {
         name: 'xterm-256color',
         cols: terminalSize.cols,
         rows: terminalSize.rows,

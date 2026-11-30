@@ -97,6 +97,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
   const processedByProvider: Record<LLMProvider, number> = {
     claude: 0,
     codex: 0,
+    opencode: 0,
   };
   const failures: string[] = [];
 

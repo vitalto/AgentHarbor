@@ -100,6 +100,17 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
   await fs.mkdir(workspacePath, { recursive: true });
 
   const restoreHomeDir = patchHomeDir(tempRoot);
+  const oldCommand = process.env.AH_OPENCODE_CMD;
+  process.env.AH_OPENCODE_CMD = path.join(tempRoot, 'test-opencode');
+  if (process.platform !== 'win32') {
+    await fs.writeFile(process.env.AH_OPENCODE_CMD, `#!/bin/sh
+cat <<'PATHS'
+data ${tempRoot}
+config ${tempRoot}
+db ${tempRoot}/fixture.db
+PATHS
+`, { mode: 0o700 });
+  }
   try {
     const globalResult = await providerMcpService.addMcpServerToAllProviders({
       name: 'global-http',
@@ -109,10 +120,10 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 2);
+    assert.deepEqual(globalResult.map(entry => entry.provider).sort(), ['claude', 'codex', 'opencode']);
     const codexConfig = await fs.readFile(path.join(workspacePath, '.codex', 'config.toml'), 'utf8');
     assert.match(codexConfig, /global-http/);
-    assert.ok(globalResult.every((entry) => entry.created === true));
+    assert.ok(globalResult.every((entry) => entry.created === (entry.provider !== 'opencode' || process.platform !== 'win32')));
 
     const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
     assert.ok((claudeProject.mcpServers as Record<string, unknown>)['global-http']);
@@ -131,6 +142,7 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
         error.statusCode === 400,
     );
   } finally {
+    if (oldCommand === undefined) delete process.env.AH_OPENCODE_CMD; else process.env.AH_OPENCODE_CMD = oldCommand;
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

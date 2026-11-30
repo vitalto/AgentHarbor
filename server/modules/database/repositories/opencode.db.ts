@@ -1,0 +1,57 @@
+import { getConnection } from '@/modules/database/connection.js';
+
+/** Used by Providers and the chat gateway to retain native source identity, deletion and input receipts across reconnects. */
+export const openCodeDb = {
+  source(database: string, id: string) {
+    return getConnection().prepare('SELECT app_id, suppressed, native_archived, local_archived FROM opencode_sources WHERE database_path = ? AND native_id = ?')
+      .get(database, id) as { app_id: string; suppressed: number; native_archived: number; local_archived: number } | undefined;
+  },
+  claimProfile(appId: string, database: string) {
+    getConnection().prepare('INSERT OR IGNORE INTO opencode_app_profiles(app_id,database_path) VALUES(?,?)').run(appId, database);
+    if (this.databaseFor(appId) !== database) throw Error('OpenCode session belongs to another database.');
+  },
+  databaseFor(appId: string) {
+    return (getConnection().prepare(`SELECT database_path FROM opencode_app_profiles WHERE app_id=?
+      UNION ALL SELECT database_path FROM opencode_sources WHERE app_id=? AND suppressed=0 LIMIT 1`).get(appId, appId) as { database_path: string } | undefined)?.database_path;
+  },
+  bind(database: string, nativeId: string, appId: string, archived = false) {
+    getConnection().prepare(`INSERT INTO opencode_sources(database_path,native_id,app_id,native_archived) VALUES(?,?,?,?)
+      ON CONFLICT(database_path,native_id) DO UPDATE SET app_id=excluded.app_id, native_archived=excluded.native_archived`)
+      .run(database, nativeId, appId, Number(archived));
+  },
+  setLocalArchive(appId: string, archived: boolean) {
+    getConnection().prepare('UPDATE opencode_sources SET local_archived=? WHERE app_id=? AND suppressed=0').run(Number(archived), appId);
+  },
+  suppressAndDelete(appId: string) {
+    const db = getConnection();
+    db.transaction(() => {
+      db.prepare('UPDATE opencode_sources SET suppressed=1 WHERE app_id=?').run(appId);
+      db.prepare('DELETE FROM sessions WHERE session_id=?').run(appId);
+    })();
+  },
+  input(appId: string, id: string) {
+    return getConnection().prepare('SELECT digest,generation,before_cursor,native_message_id FROM opencode_inputs WHERE app_id=? AND client_id=?')
+      .get(appId, id) as { digest: string; generation: string | null; before_cursor: number | null; native_message_id: string | null } | undefined;
+  },
+  admit(appId: string, id: string, digest: string) {
+    return getConnection().prepare('INSERT OR IGNORE INTO opencode_inputs(app_id,client_id, digest) VALUES(?,?,?)').run(appId, id, digest).changes > 0;
+  },
+  startInput(appId: string, id: string, generation: string, beforeCursor: number) {
+    getConnection().prepare('UPDATE opencode_inputs SET generation=?,before_cursor=? WHERE app_id=? AND client_id=?')
+      .run(generation, beforeCursor, appId, id);
+  },
+  accept(appId: string, id: string, nativeId: string) {
+    getConnection().prepare('UPDATE opencode_inputs SET native_message_id=? WHERE app_id=? AND client_id=?').run(nativeId, appId, id);
+  },
+  messageClients(appId: string) {
+    const rows = getConnection().prepare('SELECT native_message_id, client_id FROM opencode_inputs WHERE app_id=? AND native_message_id IS NOT NULL')
+      .all(appId) as { native_message_id: string; client_id: string }[];
+    return new Map(rows.map(row => [row.native_message_id, row.client_id]));
+  },
+  accepted(appId: string) {
+    return (getConnection().prepare('SELECT client_id FROM opencode_inputs WHERE app_id=? AND native_message_id IS NOT NULL').all(appId) as { client_id: string }[]).map(row => row.client_id);
+  },
+  forgetUnsent(appId: string, id: string) {
+    getConnection().prepare('DELETE FROM opencode_inputs WHERE app_id=? AND client_id=? AND native_message_id IS NULL').run(appId, id);
+  },
+};

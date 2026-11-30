@@ -1,0 +1,253 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeWindows } from '@/modules/tmux/index.js';
+import { openCodeProfileFor, openCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import type { IProviderRuntime } from '@/shared/interfaces.js';
+import type { NormalizedMessage } from '@/shared/types.js';
+import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+
+type Holder = Awaited<ReturnType<typeof openCodeWindows.ensure>>;
+type Observation = Awaited<ReturnType<typeof openCodeWindows.observe>>;
+type Viewer = { readyState: number; send(data: string): void };
+type Stream = { generation: string; cursor: number; activity?: Observation['activity']; rows: Map<string, NormalizedMessage> };
+
+function target(appId: string) {
+  const row = sessionsDb.getSessionById(appId);
+  if (!row?.project_path || row.provider !== 'opencode') throw Error('OpenCode session project unavailable.');
+  return { appId, cwd: row.project_path, sessionId: row.provider_session_id };
+}
+
+async function bind(holder: Holder, nativeId: string) {
+  const current = target(holder.appId);
+  if (current.sessionId && current.sessionId !== nativeId) throw Error('OpenCode session identity changed.');
+  if (current.sessionId === nativeId && openCodeDb.databaseFor(holder.appId)) return;
+  const profile = await openCodeProfileFor(holder.appId, current.cwd);
+  if (!current.sessionId) sessionsDb.assignProviderSessionId(holder.appId, nativeId);
+  openCodeDb.bind(profile.toLocalPath(profile.paths.database), nativeId, holder.appId);
+}
+
+async function getWindow(id: string, ensure: boolean) {
+  const current = target(id);
+  if (ensure || current.sessionId) {
+    const profile = await openCodeProfileFor(id, current.cwd);
+    if (ensure) openCodeDb.claimProfile(id, profile.toLocalPath(profile.paths.database));
+  }
+  const holder = ensure ? await openCodeWindows.ensure(current) : await openCodeWindows.find(current);
+  if (holder?.sessionId) await bind(holder, holder.sessionId);
+  return holder;
+}
+
+function state(generation = '', cursor = 0): Stream {
+  return { generation, cursor, rows: new Map() };
+}
+
+function applyEvents(appId: string, stream: Stream, observation: Observation, send: (msg: NormalizedMessage) => void) {
+  const base = { sessionId: appId, provider: 'opencode' as const };
+  for (const event of observation.events) {
+    const { data, type } = event;
+    if (event.seq < (observation.turn ?? 0) || typeof data.assistantMessageID !== 'string') continue;
+    if (type === 'session.text.delta' || type === 'session.reasoning.delta') {
+      if (typeof data.delta !== 'string' || typeof data.ordinal !== 'number') continue;
+      const id = `${data.assistantMessageID}:${data.ordinal}`;
+      const content = (stream.rows.get(id)?.content ?? '') + data.delta;
+      const row = createNormalizedMessage({ ...base, id, role: 'assistant', kind: type === 'session.text.delta' ? 'text' : 'thinking', content, text: content });
+      stream.rows.set(id, row);
+      send(row);
+    } else if (type.startsWith('session.tool.') && typeof data.id === 'string') {
+      const toolId = data.id;
+      const id = `${data.assistantMessageID}:tool:${toolId}`;
+      const existing = stream.rows.get(id);
+      const toolName = typeof data.name === 'string' ? data.name : existing?.toolName ?? 'Tool';
+      if (type === 'session.tool.called' || type === 'session.tool.input.started') {
+        const row = createNormalizedMessage({ ...base, id, role: 'assistant', kind: 'tool_use', toolId, toolName, toolInput: data.input });
+        stream.rows.set(id, row);
+        send(row);
+      } else if (type === 'session.tool.success' || type === 'session.tool.failed') {
+        const row = openCodeSessions.normalizeMessage({ id: data.assistantMessageID, type: 'assistant', timeCreated: Date.now(), parts: [
+          { type: 'tool', callId: toolId, data: { tool: toolName, state: { status: type === 'session.tool.success' ? 'completed' : 'error', content: data.content ?? data.error } } },
+        ] }, appId).at(-1);
+        if (row) send(row);
+      }
+    }
+  }
+  stream.cursor = observation.cursor;
+  if (observation.activity !== stream.activity && observation.activity !== 'idle') {
+    send(createNormalizedMessage({ ...base, kind: 'status', text: observation.activity, canInterrupt: observation.activity === 'active' }));
+  }
+  stream.activity = observation.activity;
+}
+
+async function emitHistory(holder: Holder, userId: string | undefined, send: (msg: NormalizedMessage) => void) {
+  if (!holder.sessionId || !userId) return;
+  const result = await openCodeSessions.fetchHistory(holder.appId, { providerSessionId: holder.sessionId, projectPath: holder.cwd, fromUserId: userId });
+  for (const message of result.messages) send(message);
+}
+
+const watches = new Map<string, { viewers: Set<Viewer>; stream: Stream; holder: Holder | null }>();
+const running = new Set<string>();
+
+async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watches.get>>) {
+  const emit = (message: NormalizedMessage) => {
+    if (running.has(id)) return;
+    const frame = JSON.stringify(message);
+    for (const viewer of watch.viewers) if (viewer.readyState === 1) viewer.send(frame);
+  };
+  while (watch.viewers.size && watches.get(id) === watch) {
+    try {
+      if (running.has(id)) { await delay(350); continue; }
+      watch.holder ??= await getWindow(id, false);
+      if (watch.holder) {
+        const holder = watch.holder;
+        const snapshot = await openCodeWindows.observe(holder, watch.stream.cursor);
+        if (!holder.sessionId && snapshot.firstSession && snapshot.receipt?.sessionID === snapshot.firstSession) {
+          watch.holder = await getWindow(id, false);
+        }
+        const changed = watch.stream.generation !== snapshot.generation;
+        const wasBusy = watch.stream.activity === 'active' || watch.stream.activity === 'waiting';
+        if (changed || snapshot.gap) {
+          watch.stream = state(snapshot.generation);
+        }
+        if (snapshot.activity !== 'idle' || !changed) applyEvents(id, watch.stream, snapshot, emit);
+        if (changed || snapshot.gap || snapshot.events.some(e => e.type === 'session.inbox.enqueued')) {
+          await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, emit);
+        }
+        watch.stream.cursor = snapshot.cursor;
+        watch.stream.activity = snapshot.activity;
+        const finished = snapshot.events.some(event => event.seq >= (snapshot.turn ?? 0)
+          && ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type));
+        if ((wasBusy || !changed && finished) && snapshot.activity === 'idle') {
+          await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, emit);
+          const aborted = snapshot.events.some(event => event.type === 'session.execution.interrupted');
+          const failed = snapshot.events.some(event => event.type === 'session.execution.failed');
+          emit(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: failed ? 1 : 0, aborted }));
+          watch.stream.rows.clear();
+        }
+      }
+    } catch {
+      watch.holder = null;
+      if (watch.stream.activity !== 'unknown') emit(createNormalizedMessage({ kind: 'status', provider: 'opencode', sessionId: id, text: 'unknown', canInterrupt: false }));
+      watch.stream.activity = 'unknown';
+    }
+    await delay(watch.holder ? 350 : 1500);
+  }
+}
+
+/** Server and Shell gateway use the owned native pane for Terminal, reconnect observations and verified input. */
+export const openCodeTerminal = {
+  async ensure(id: string) { return (await getWindow(id, true))!; },
+  async close(id: string) {
+    if (!(await openCodeWindows.listAppIds()).includes(id)) return false;
+    const holder = await getWindow(id, false);
+    if (!holder) return false;
+    await openCodeWindows.close(holder);
+    return true;
+  },
+  async activity(id: string) {
+    try {
+      const holder = watches.get(id)?.holder ?? await getWindow(id, false);
+      return holder ? (await openCodeWindows.observe(holder)).activity : 'idle';
+    } catch { return 'unknown'; }
+  },
+  async list() {
+    const rows = await Promise.all((await openCodeWindows.listAppIds()).map(async id => {
+      const session = sessionsDb.getSessionById(id);
+      if (session?.provider !== 'opencode') return null;
+      try {
+        const holder = watches.get(id)?.holder ?? await getWindow(id, false);
+        if (!holder) return null;
+        const snapshot = await openCodeWindows.observe(holder);
+        return { session, holder, activity: snapshot.activity, nativeId: holder.sessionId };
+      } catch { return null; }
+    }));
+    return rows.filter(row => row !== null);
+  },
+  viewers(id: string) { return watches.get(id)?.viewers ?? []; },
+  watch(id: string, viewer: Viewer) {
+    let watch = watches.get(id);
+    if (!watch) {
+      watch = { viewers: new Set([viewer]), stream: state(), holder: null };
+      watches.set(id, watch);
+      void watchLoop(id, watch);
+    } else {
+      watch.viewers.add(viewer);
+      if (!running.has(id) && watch.stream.activity !== 'idle' && viewer.readyState === 1) {
+        for (const row of watch.stream.rows.values()) viewer.send(JSON.stringify(row));
+      }
+    }
+  },
+  unwatch(viewer: Viewer) {
+    for (const [id, watch] of watches) {
+      watch.viewers.delete(viewer);
+      if (!watch.viewers.size) watches.delete(id);
+    }
+  },
+  async reconcileInput(id: string, clientId: string) {
+    const pending = openCodeDb.input(id, clientId);
+    if (!pending?.generation || pending.native_message_id) return pending?.native_message_id ?? null;
+    const holder = await getWindow(id, false);
+    if (!holder || holder.generation !== pending.generation) return null;
+    const snapshot = await openCodeWindows.observe(holder, pending.before_cursor ?? 0);
+    const candidates = snapshot.events.filter(event => event.type === 'session.inbox.enqueued');
+    if (snapshot.gap || candidates.length !== 1) return null;
+    const receipt = snapshot.receipt;
+    if (!receipt || candidates[0].seq !== receipt.seq || receipt.seq <= (pending.before_cursor ?? 0) || receipt.digest !== pending.digest ||
+        snapshot.lastUser?.id !== receipt.id || snapshot.lastUser.digest !== pending.digest || receipt.sessionID !== holder.sessionId) return null;
+    await bind(holder, receipt.sessionID);
+    openCodeDb.accept(id, clientId, receipt.id);
+    return receipt.id;
+  },
+};
+
+/** Executes ordinary WebSocket and CLI turns through the same actual OpenCode TUI as Terminal. */
+export const openCodeRuntime: IProviderRuntime = {
+  async run(command, options, writer) {
+    const id = String(options.sessionId);
+    const clientId = typeof options.clientMessageId === 'string' ? options.clientMessageId : null;
+    const send = (msg: NormalizedMessage) => writer.send(msg);
+    running.add(id);
+    try {
+      if (options.attachments?.length) throw Error('Use the OpenCode Terminal for attachments.');
+      const holder = await openCodeTerminal.ensure(id);
+      const initial = await openCodeWindows.observe(holder);
+      const stream = state(initial.generation, initial.cursor);
+      const receipt = await openCodeWindows.send(holder, command, (beforeCursor) => {
+        if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor);
+      });
+      await bind(holder, receipt.sessionId);
+      writer.setSessionId?.(receipt.sessionId);
+      if (clientId) openCodeDb.accept(id, clientId, receipt.messageId);
+      options.onInputSubmitted?.();
+      await emitHistory(holder, receipt.messageId, send);
+      for (;;) {
+        const snapshot = await openCodeWindows.observe(holder, stream.cursor);
+        applyEvents(id, stream, snapshot, send);
+        if (snapshot.gap) await emitHistory(holder, receipt.messageId, send);
+        const ended = snapshot.events.slice().reverse().find(e => ['session.execution.succeeded','session.execution.failed','session.execution.interrupted'].includes(e.type));
+        if (ended || snapshot.activity === 'idle' && snapshot.lastUser?.id === receipt.messageId && snapshot.turn !== initial.turn) {
+          await emitHistory(holder, receipt.messageId, send);
+          send(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: ended?.type === 'session.execution.failed' ? 1 : 0,
+            aborted: ended?.type === 'session.execution.interrupted' }));
+          const watch = watches.get(id);
+          if (watch) { watch.stream = state(holder.generation, snapshot.cursor); watch.stream.activity = 'idle'; watch.holder = holder; }
+          return;
+        }
+        await delay(130);
+      }
+    } catch (error) {
+      send(createNormalizedMessage({ provider: 'opencode', kind: 'error', sessionId: id,
+        content: error instanceof Error ? error.message : 'OpenCode input or observation failed.' }));
+      throw error;
+    } finally { running.delete(id); }
+  },
+  async abort(id) {
+    const holder = await getWindow(id, false);
+    if (!holder) return false;
+    await openCodeWindows.abort(holder);
+    return true;
+  },
+};
+
+/** Computes the same digest as the native receipt for app admission before any terminal input. */
+export const openCodeInputDigest = (content: string) => createHash('sha256').update(content.replace(/\r\n?/g, '\n')).digest('hex');

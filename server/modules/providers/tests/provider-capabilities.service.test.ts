@@ -6,7 +6,7 @@ import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types.js';
 
-const CURATED_CATALOGS: Record<LLMProvider, ProviderModelsDefinition> = {
+const CURATED_CATALOGS: Record<'claude' | 'codex', ProviderModelsDefinition> = {
   codex: CODEX_PREDEFINED_MODELS,
   claude: CLAUDE_PREDEFINED_MODELS,
 };

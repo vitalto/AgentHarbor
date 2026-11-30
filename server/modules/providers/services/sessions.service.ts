@@ -4,8 +4,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { AgentBusyElsewhereError, AgentWindowError, clearAgentConversation, closeAgentWindow, closeCodexWindow, ensureAgentWindow, ensureCodexWindow, getCodexCliConfig, getLiveProcessStartTime, listCodexLiveThreads, moveSessionToTmux, paneRegistry, readClaudeProcesses, readClaudeStatuses, toLocalPath, trustFolderOnNextStart } from '@/modules/tmux/index.js';
 import { listBackgroundCommands, listRunningBackgroundCommands, type SessionBackgroundCommand } from '@/modules/providers/list/claude/claude-sessions.provider.js';
@@ -266,6 +267,11 @@ export const sessionsService = {
       });
     }
 
+    for (const { session, activity } of await openCodeTerminal.list()) {
+      if (runningById.has(session.session_id) || activity === 'idle') continue;
+      entries.push({ sessionId: session.session_id, provider: 'opencode', terminalOnly: true, lastSeq: 0,
+        statusText: activity, ...(activity !== 'active' && { canInterrupt: false as const }) });
+    }
     return entries;
   },
 
@@ -793,6 +799,7 @@ export const sessionsService = {
     }
 
     if (!options.force) {
+      if (session.provider === 'opencode') openCodeDb.setLocalArchive(sessionId, true);
       sessionsDb.updateSessionIsArchived(sessionId, true);
       return {
         sessionId,
@@ -801,6 +808,11 @@ export const sessionsService = {
       };
     }
 
+    if (session.provider === 'opencode') {
+      await openCodeTerminal.close(sessionId);
+      openCodeDb.suppressAndDelete(sessionId);
+      return { sessionId, action: 'deleted', deletedFromDisk: false };
+    }
     let removedFromDisk = false;
     if (options.deletedFromDisk) {
       // Every file the conversation has lived in, not just the one the row
@@ -892,6 +904,11 @@ export const sessionsService = {
         ...(thread.pendingQuestionCount ? { pendingQuestionCount: thread.pendingQuestionCount } : {}),
       });
     }
+    for (const { session, holder, activity, nativeId } of await openCodeTerminal.list()) {
+      agents.push({ sessionId: session.session_id, provider: 'opencode', providerSessionId: nativeId ?? '',
+        projectPath: session.project_path, title: session.custom_name, location: 'tmux', windowName: holder.pane.windowName,
+        pid: holder.pane.panePid, activity: activity === 'active' ? 'busy' : activity, duplicateProcesses: false });
+    }
     return agents;
   },
 
@@ -907,6 +924,7 @@ export const sessionsService = {
     }
     let pane;
     try {
+      if (current.provider === 'opencode') throw new AgentWindowError('Start a new OpenCode session to retain this conversation.');
       if (current.provider === 'codex') {
         throw new AgentWindowError('Start a new Codex session to keep this conversation in history.');
       }
@@ -934,6 +952,7 @@ export const sessionsService = {
   /** Ends the session's Claude wherever it runs (see closeAgentWindow); busy elsewhere needs force. */
   async closeAgent(sessionId: string, options: { force?: boolean } = {}): Promise<boolean> {
     try {
+      if (sessionsDb.getSessionById(sessionId)?.provider === 'opencode') return await openCodeTerminal.close(sessionId);
       if (sessionsDb.getSessionById(sessionId)?.provider === 'codex') return await closeCodexWindow(sessionId);
       return await closeAgentWindow(sessionId, options);
     } catch (error) {
@@ -951,7 +970,8 @@ export const sessionsService = {
   /** Moves a session Claude runs in another terminal into tmux (see moveSessionToTmux). */
   async moveAgentToTmux(sessionId: string, options: { force?: boolean } = {}): Promise<{ sessionId: string; windowName: string }> {
     try {
-      const pane = sessionsDb.getSessionById(sessionId)?.provider === 'codex'
+      const provider = sessionsDb.getSessionById(sessionId)?.provider;
+      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId) : provider === 'codex'
         ? await ensureCodexWindow(sessionId) : await moveSessionToTmux(sessionId, options);
       return { sessionId, windowName: pane.pane.windowName };
     } catch (error) {
@@ -972,7 +992,8 @@ export const sessionsService = {
   /** Starts (or finds) the session's Claude window: `claude --resume` in its project directory. */
   async openAgentWindow(sessionId: string): Promise<{ sessionId: string; windowName: string }> {
     try {
-      const pane = sessionsDb.getSessionById(sessionId)?.provider === 'codex'
+      const provider = sessionsDb.getSessionById(sessionId)?.provider;
+      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId) : provider === 'codex'
         ? await ensureCodexWindow(sessionId) : await ensureAgentWindow(sessionId);
       return { sessionId, windowName: pane.pane.windowName };
     } catch (error) {
@@ -995,6 +1016,13 @@ export const sessionsService = {
       });
     }
 
+    if (session.provider === 'opencode') {
+      const database = openCodeDb.databaseFor(sessionId);
+      if (database && session.provider_session_id && openCodeDb.source(database, session.provider_session_id)?.native_archived) {
+        throw new AppError('Restore this conversation in OpenCode first.', { code: 'OPENCODE_NATIVELY_ARCHIVED', statusCode: 409 });
+      }
+      openCodeDb.setLocalArchive(sessionId, false);
+    }
     if (session.provider === 'codex' && session.provider_session_id && session.jsonl_path) {
       const source = await recoverSessionTranscript(session.jsonl_path);
       if (source && isArchivedCodexRollout(source)) {

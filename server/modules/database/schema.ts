@@ -291,4 +291,21 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+CREATE TABLE IF NOT EXISTS opencode_sources (
+  native_id TEXT NOT NULL, database_path TEXT NOT NULL, app_id TEXT NOT NULL,
+  suppressed INTEGER NOT NULL DEFAULT 0, native_archived INTEGER NOT NULL DEFAULT 0, local_archived INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (database_path, native_id)
+);
+CREATE INDEX IF NOT EXISTS opencode_sources_app ON opencode_sources(app_id);
+
+CREATE TABLE IF NOT EXISTS opencode_app_profiles (
+  app_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  database_path TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS opencode_inputs (
+  app_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL, digest TEXT NOT NULL, generation TEXT, before_cursor INTEGER,
+  native_message_id TEXT, PRIMARY KEY (app_id, client_id), UNIQUE(app_id, native_message_id)
+);
 `;

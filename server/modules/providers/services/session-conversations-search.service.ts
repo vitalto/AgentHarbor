@@ -1,6 +1,7 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
 
+import { openCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { extractCodexSearchableMessage } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { stripAnsiSequences } from '@/shared/utils.js';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
@@ -14,7 +15,7 @@ import {
 import { scanTranscriptLines } from '@/modules/providers/services/transcript-line-scanner.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex';
+type SearchableProvider = 'claude' | 'codex' | 'opencode';
 
 type SessionConversationMatch = {
   role: string;
@@ -87,7 +88,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode']);
 const MAX_MATCHES_PER_SESSION = 2;
 const UNKNOWN_PROJECT_KEY = '__unknown_project__';
 
@@ -357,12 +358,12 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
     }
 
     const rawJsonlPath = typeof row.jsonl_path === 'string' ? row.jsonl_path.trim() : '';
-    if (!rawJsonlPath) {
+    if (!rawJsonlPath && !(provider === 'opencode' && row.provider_session_id)) {
       continue;
     }
 
-    const absoluteJsonlPath = path.resolve(rawJsonlPath);
-    if (!fsSync.existsSync(absoluteJsonlPath)) {
+    const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
+    if (provider !== 'opencode' && !fsSync.existsSync(absoluteJsonlPath)) {
       continue;
     }
 
@@ -502,7 +503,7 @@ function keepBestSessionMatches(
  * fall back to the matched messages when a session has no name.
  */
 function collectSessionMatches(
-  lines: string[],
+  lines: (string | AnyRecord)[],
   sessionsForFile: SearchableSessionRow[],
   query: ConversationSearchQuery,
 ): Map<string, SessionConversationResult> {
@@ -548,7 +549,7 @@ function collectSessionMatches(
   for (const line of lines) {
     let entry: AnyRecord;
     try {
-      entry = JSON.parse(line) as AnyRecord;
+      entry = typeof line === 'string' ? JSON.parse(line) as AnyRecord : line;
     } catch {
       continue;
     }
@@ -558,7 +559,8 @@ function collectSessionMatches(
       continue;
     }
 
-    const searchableMessage = provider === 'codex' ? extractCodexSearchableMessage(entry) : extractClaudeSearchableMessage(entry);
+    const searchableMessage = provider === 'opencode' ? { role: entry.role, text: entry.content }
+      : provider === 'codex' ? extractCodexSearchableMessage(entry) : extractClaudeSearchableMessage(entry);
     if (!searchableMessage) {
       continue;
     }
@@ -662,6 +664,7 @@ export async function searchConversations(
   const searchablePathEntries: SearchablePathEntry[] = [];
 
   for (const session of searchableSessions) {
+    if (session.provider === 'opencode') continue;
     const normalizedPath = normalizeComparablePath(session.jsonl_path);
     if (!normalizedPath) {
       continue;
@@ -719,7 +722,19 @@ export async function searchConversations(
         break;
       }
       const fileKey = normalizeComparablePath(session.jsonl_path);
-      const sessionResult = resultsByFileKey.get(fileKey)?.get(session.session_id);
+      let sessionResult = resultsByFileKey.get(fileKey)?.get(session.session_id);
+      if (session.provider === 'opencode' && session.provider_session_id) {
+        if (isAborted()) break;
+        try {
+          const { messages } = await openCodeSessions.fetchHistory(session.session_id, {
+            projectPath: session.project_path ?? undefined, providerSessionId: session.provider_session_id,
+          });
+          const entries = messages.filter(row => row.kind === 'text' && row.content).map(row => ({
+            sessionId: session.provider_session_id, role: row.role, content: row.content, uuid: row.id, timestamp: row.timestamp,
+          }));
+          sessionResult = collectSessionMatches(entries, [session], parsedQuery).get(session.session_id);
+        } catch { /* An offline native profile cannot contribute search results. */ }
+      }
       if (!sessionResult) {
         continue;
       }

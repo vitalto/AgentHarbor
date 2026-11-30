@@ -4,6 +4,8 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
+import { resolveOpenCodeProfile } from '@/modules/tmux/index.js';
+import { openCodeSynchronizer } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -42,6 +44,7 @@ const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
 
 const watchers: FSWatcher[] = [];
+let openCodeReconciliation: ReturnType<typeof setInterval> | undefined;
 
 type PendingWatcherUpdate = {
   providers: Set<LLMProvider>;
@@ -228,6 +231,38 @@ export async function initializeSessionsWatcher(): Promise<void> {
     }
   }
 
+  const profile = await resolveOpenCodeProfile();
+  if (profile) {
+    const database = profile.toLocalPath(profile.paths.database);
+    let floor = Date.now();
+    let pending = false;
+    let active = false;
+    let full = false;
+    const rescan = async () => {
+      pending = true;
+      if (active) return;
+      active = true;
+      try {
+        while (pending) {
+          pending = false;
+          const start = Date.now();
+          const since = full ? undefined : floor - 10_000;
+          full = false;
+          const ids = await openCodeSynchronizer.scan(profile, since);
+          floor = start;
+          for (const id of ids) queuePendingWatcherUpdate('change', 'opencode', id);
+        }
+      } catch { /* Leave the cursor behind for retry after a transient native read failure. */ }
+      finally { active = false; }
+    };
+    const watcher = chokidar.watch([database, database + '-wal'], { ignoreInitial: true, usePolling: true, interval: 1000 });
+    watcher.on('all', () => void rescan());
+    watchers.push(watcher);
+    // A native writer can commit after an indexed page with an older timestamp.
+    openCodeReconciliation = setInterval(() => { full = true; void rescan(); }, 60_000);
+    openCodeReconciliation.unref();
+  }
+
   const initialSync = await sessionSynchronizerService.synchronizeSessions();
   console.log('Initial session synchronization complete', {
     processedByProvider: initialSync.processedByProvider,
@@ -241,6 +276,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
  */
 export async function closeSessionsWatcher(): Promise<void> {
   clearPendingWatcherFlushTimer();
+  clearInterval(openCodeReconciliation);
 
   await Promise.all(
     watchers.map(async (watcher) => {
