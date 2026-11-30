@@ -23,11 +23,13 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
+import { LLM_PROVIDER_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
   { id: "codex", name: "OpenAI Codex" },
+  { id: "opencode", name: LLM_PROVIDER_NAMES.opencode },
 ];
 
 const MOD_KEY =
@@ -108,9 +110,14 @@ export default function ProviderSelectionEmptyState({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
-      models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
+      models: meta.id === 'opencode'
+        ? [
+            { value: 'default', label: t('providerSelection.openCodeDefault', { defaultValue: 'Use OpenCode default' }) },
+            ...(providerModelCatalog.opencode?.OPTIONS ?? []),
+          ]
+        : providerModelCatalog[meta.id]?.OPTIONS ?? [],
     })),
-    [providerModelCatalog],
+    [providerModelCatalog, t],
   );
 
   const currentModel = providerModels[provider];
@@ -172,7 +179,7 @@ export default function ProviderSelectionEmptyState({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
                       <span className="text-xs font-semibold text-foreground">
-                        {provider === "codex" ? "Codex" : "Claude"}
+                        {LLM_PROVIDER_NAMES[provider]}
                       </span>
                       <span className="text-xs text-muted-foreground">·</span>
                       <span className="truncate text-xs text-foreground">

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Power, X } from 'lucide-react';
 
 import { AgentMoveError, useAgentWindows, type AgentWindow } from '@/shared/hooks/useAgentWindows';
+import { LLM_PROVIDER_NAMES } from '@/shared/constants';
 import { cn } from '@/shared/utils';
 
 type CloseAgentButtonProps = {
@@ -14,7 +15,7 @@ type CloseAgentButtonProps = {
 type Phase = 'idle' | 'closing' | 'busy';
 
 /**
- * Ends the session's Claude (its tmux window, or the process in another
+ * Ends the session's agent (its tmux window, or the process in another
  * terminal); the conversation stays and can be resumed, so one click does it.
  * A copy busy outside tmux needs an explicit "Close anyway".
  */
@@ -22,6 +23,7 @@ export default function CloseAgentButton({ agent, icon = 'x', className }: Close
   const { closeWindow } = useAgentWindows();
   const [phase, setPhase] = useState<Phase>('idle');
   const [busyMessage, setBusyMessage] = useState('');
+  const providerName = LLM_PROVIDER_NAMES[agent.provider ?? 'claude'];
   const label = agent.title || agent.windowName || 'this session';
 
   const close = async (force: boolean) => {
@@ -46,8 +48,8 @@ export default function CloseAgentButton({ agent, icon = 'x', className }: Close
     <span className="relative inline-flex shrink-0">
       <button
         type="button"
-        aria-label={`Close Claude for ${label}`}
-        title="Close this Claude (the conversation stays)"
+        aria-label={`Close ${providerName} for ${label}`}
+        title={`Close this ${providerName} (the conversation stays)`}
         disabled={phase === 'closing'}
         onClick={() => void close(false)}
         className={cn('rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:animate-pulse disabled:opacity-40', className)}

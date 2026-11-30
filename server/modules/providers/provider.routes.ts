@@ -20,7 +20,7 @@ import type {
   ProviderSkillCreateInput,
   UpsertProviderMcpServerInput,
 } from '@/shared/types.js';
-import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
+import { AppError, asyncHandler, createApiSuccessResponse, validateWorkspacePath } from '@/shared/utils.js';
 
 const router = express.Router();
 
@@ -105,6 +105,18 @@ const readOptionalQueryString = (value: unknown): string | undefined => {
 
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : undefined;
+};
+
+const readProviderWorkspace = async (
+  provider: LLMProvider, value: unknown,
+): Promise<{ workspacePath: string } | undefined> => {
+  const workspacePath = provider === 'opencode' ? readOptionalQueryString(value) : undefined;
+  if (!workspacePath) return undefined;
+  const result = await validateWorkspacePath(workspacePath);
+  if (!result.valid || !result.resolvedPath) {
+    throw new AppError(result.error || 'Invalid workspace path.', { code: 'INVALID_WORKSPACE_PATH', statusCode: 400 });
+  }
+  return { workspacePath: result.resolvedPath };
 };
 
 const parseOptionalBooleanQuery = (value: unknown, name: string): boolean | undefined => {
@@ -636,7 +648,8 @@ router.get(
   '/:provider/auth/status',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
-    const status = await providerAuthService.getProviderAuthStatus(provider);
+    const options = await readProviderWorkspace(provider, req.query.workspacePath);
+    const status = await providerAuthService.getProviderAuthStatus(provider, options);
     res.json(createApiSuccessResponse(status));
   }),
 );
@@ -645,7 +658,8 @@ router.get(
   '/:provider/models',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
-    const models = await providerModelsService.getProviderModels(provider);
+    const options = await readProviderWorkspace(provider, req.query.workspacePath);
+    const models = await providerModelsService.getProviderModels(provider, options);
     res.json(createApiSuccessResponse({ provider, models }));
   }),
 );
@@ -655,7 +669,8 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
     const input = parseCustomProviderModelPayload(req.body);
-    const result = await providerModelsService.createCustomModel(provider, input);
+    const options = await readProviderWorkspace(provider, req.query.workspacePath);
+    const result = await providerModelsService.createCustomModel(provider, input, options);
     res.status(201).json(createApiSuccessResponse({ provider, ...result }));
   }),
 );
@@ -666,7 +681,8 @@ router.patch(
     const provider = parseProvider(req.params.provider);
     const recordId = parseModelRecordId(req.params.recordId);
     const input = parseCustomProviderModelPayload(req.body);
-    const result = await providerModelsService.updateCustomModel(provider, recordId, input);
+    const options = await readProviderWorkspace(provider, req.query.workspacePath);
+    const result = await providerModelsService.updateCustomModel(provider, recordId, input, options);
     res.json(createApiSuccessResponse({ provider, ...result }));
   }),
 );
@@ -676,7 +692,8 @@ router.delete(
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
     const recordId = parseModelRecordId(req.params.recordId);
-    const result = await providerModelsService.deleteCustomModel(provider, recordId);
+    const options = await readProviderWorkspace(provider, req.query.workspacePath);
+    const result = await providerModelsService.deleteCustomModel(provider, recordId, options);
     res.json(createApiSuccessResponse({ provider, ...result }));
   }),
 );

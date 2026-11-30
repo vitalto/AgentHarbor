@@ -13,9 +13,17 @@ import type {
 } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
+type ModelCatalogOptions = { workspacePath?: string };
+
 /** Session-row access the service needs, narrowed so tests can stub it. */
 type ProviderModelsSessionStore = {
-  getSessionById(sessionId: string): { provider: string; model: string | null; effort: string | null } | null;
+  getSessionById(sessionId: string): {
+    provider: string;
+    model: string | null;
+    effort: string | null;
+    project_path?: string | null;
+    provider_session_id?: string | null;
+  } | null;
   setSessionModel(sessionId: string, model: string): void;
   setSessionEffort(sessionId: string, effort: string): void;
 };
@@ -145,15 +153,26 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const catalog = dependencies.catalog ?? providerModelsDb;
   const sessions = dependencies.sessions ?? sessionsDb;
 
-  const getProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+  const getProviderModels = async (provider: LLMProvider, options?: ModelCatalogOptions): Promise<ProviderModelsDefinition> => {
+    const predefined = await resolveProvider(provider).models.getSupportedModels(options);
     return mergeProviderModels(provider, predefined, catalog.listCustomProviderModels(provider));
   };
 
   const getCurrentActiveModel = async (
     provider: LLMProvider,
     sessionId?: string,
-  ): Promise<ProviderCurrentActiveModel> => resolveProvider(provider).models.getCurrentActiveModel(sessionId);
+  ): Promise<ProviderCurrentActiveModel> => {
+    const row = provider === 'opencode' && sessionId ? sessions.getSessionById(sessionId) : null;
+    const nativeSessionId = row ? row.provider_session_id ?? undefined : sessionId;
+    return resolveProvider(provider).models.getCurrentActiveModel(
+      nativeSessionId, row?.project_path ? { workspacePath: row.project_path } : undefined,
+    );
+  };
+
+  const getSessionCatalog = (provider: LLMProvider, sessionId: string): Promise<ProviderModelsDefinition> => {
+    const workspacePath = provider === 'opencode' ? sessions.getSessionById(sessionId)?.project_path : undefined;
+    return getProviderModels(provider, workspacePath ? { workspacePath } : undefined);
+  };
 
   const readCustomModel = (
     provider: LLMProvider,
@@ -195,8 +214,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const createCustomModel = async (
     provider: LLMProvider,
     input: CustomProviderModelInput,
+    options?: ModelCatalogOptions,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const predefined = await resolveProvider(provider).models.getSupportedModels(options);
     const normalized = normalizeCustomModelInput(input);
     assertModelIdAvailable(provider, predefined, normalized.id);
     assertEffortLevelsSupported(provider, normalized);
@@ -222,8 +242,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     provider: LLMProvider,
     recordId: number,
     input: CustomProviderModelInput,
+    options?: ModelCatalogOptions,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const predefined = await resolveProvider(provider).models.getSupportedModels(options);
     const existing = readCustomModel(provider, recordId);
     const normalized = normalizeCustomModelInput(input);
     if (normalized.id !== existing.modelId) assertModelIdAvailable(provider, predefined, normalized.id, recordId);
@@ -256,8 +277,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const deleteCustomModel = async (
     provider: LLMProvider,
     recordId: number,
+    options?: ModelCatalogOptions,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const predefined = await resolveProvider(provider).models.getSupportedModels(options);
     readCustomModel(provider, recordId);
     const removed = catalog.deleteCustomProviderModel(provider, recordId, predefined.DEFAULT);
     if (!removed) {
@@ -387,7 +409,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
         };
       }
 
-      const providerCatalog = await getProviderModels(provider);
+      const providerCatalog = await getSessionCatalog(provider, normalizedSessionId);
       const providerModel = await getCurrentActiveModel(provider, normalizedSessionId);
       const resolvedProviderModel = providerModel.model?.trim();
       if (resolvedProviderModel && resolvedProviderModel !== providerCatalog.DEFAULT) {
@@ -465,7 +487,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       return { model: null, effort: null };
     }
     const [providerCatalog, providerModel] = await Promise.all([
-      getProviderModels(provider),
+      getSessionCatalog(provider, normalizedSessionId),
       getCurrentActiveModel(provider, normalizedSessionId),
     ]);
     const model = providerModel.model?.trim();

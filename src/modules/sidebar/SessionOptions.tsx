@@ -183,7 +183,7 @@ export default function SessionOptions({
             },
             ...(agentWindow && agentWindow.location !== 'tmux' ? [] : [{
               key: 'agent-window',
-              label: agentWindow ? 'Close Claude window' : 'Open in tmux',
+              label: agentWindow ? `Close ${providerLabel} window` : 'Open in tmux',
               description: agentWindow
                 ? `Ends Claude in tmux window "${agentWindow.windowName}". The conversation stays.`
                 : 'Starts claude --resume in a tmux window you can also reach over ssh.',

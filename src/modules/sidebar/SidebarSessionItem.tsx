@@ -368,7 +368,7 @@ function SidebarSessionItem({
                   className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
                 >
                   {agentWindow ? <Power className="h-5 w-5 flex-shrink-0" /> : <SquareTerminal className="h-5 w-5 flex-shrink-0" />}
-                  <span className="text-sm font-medium">{agentWindow ? 'Close Claude window' : 'Open in tmux'}</span>
+                  <span className="text-sm font-medium">{agentWindow ? `Close ${providerLabel} window` : 'Open in tmux'}</span>
                 </button>}
 
                 {canStartSelection && (

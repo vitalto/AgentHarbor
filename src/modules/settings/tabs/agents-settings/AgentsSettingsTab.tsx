@@ -18,6 +18,7 @@ type AgentsSettingsTabProps = {
 const PROVIDER_CATEGORIES: Record<AgentProvider, AgentCategory[]> = {
   claude: ['account', 'permissions', 'runtime', 'mcp', 'skills'],
   codex: ['account', 'runtime', 'mcp', 'skills'],
+  opencode: ['account', 'runtime', 'mcp', 'skills'],
 };
 
 /** Rendered by Settings for the "agents" tab, showing the settings supported by each CLI. */

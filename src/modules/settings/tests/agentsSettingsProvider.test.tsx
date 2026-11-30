@@ -23,11 +23,29 @@ vi.mock('@/shared/api', async (importOriginal) => ({
 }));
 
 describe('agent selection in settings', () => {
+  it('shows the OpenCode installation status and opens its login terminal', () => {
+    const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
+    const onLogin = vi.fn();
+    render(<AgentsSettingsTab
+      providerAuthStatus={{ claude: status, codex: status, opencode: { ...status, installed: false } }}
+      onProviderLogin={onLogin}
+      claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
+      onClaudePermissionsChange={vi.fn()} projects={[]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
+    expect(screen.getByRole('heading', { name: 'OpenCode' })).toBeTruthy();
+    expect(screen.getByText(/OpenCode CLI is missing/i)).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /MCP/i })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /skills/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^login$/i }));
+    expect(onLogin).toHaveBeenCalledWith('opencode');
+  });
+
   it('opens the Codex account and only offers settings supported by its provider', () => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     const onLogin = vi.fn();
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status }} onProviderLogin={onLogin}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={onLogin}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);
@@ -46,7 +64,7 @@ describe('agent selection in settings', () => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     saveAgentSettings.mockImplementation(async (changes) => runtimeSettings(changes));
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status }} onProviderLogin={vi.fn()}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);

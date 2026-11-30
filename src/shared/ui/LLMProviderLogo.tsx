@@ -1,3 +1,5 @@
+import { Terminal } from 'lucide-react';
+
 import type { LLMProvider } from '@/shared/types';
 import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
@@ -12,6 +14,7 @@ export function LLMProviderLogo({
   provider,
   className = 'w-5 h-5',
 }: LLMProviderLogoProps) {
+  if (provider === 'opencode') return <Terminal role="img" aria-label="OpenCode" className={className} />;
   if (provider === 'codex') return <CodexLogo className={className} />;
   return <ClaudeLogo className={className} />;
 }

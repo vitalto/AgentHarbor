@@ -15,11 +15,6 @@ type McpServersProps = {
 
 const MCP_GLOBAL_SUPPORTED_SCOPES: McpScope[] = ['user', 'project'];
 
-const MCP_PROVIDER_BUTTON_CLASSES: Record<McpProvider, string> = {
-  claude: 'bg-primary text-primary-foreground hover:bg-primary/90',
-  codex: 'bg-primary text-primary-foreground hover:bg-primary/90',
-};
-
 const getTransportIcon = (transport: string | undefined) => {
   if (transport === 'stdio') {
     return <Terminal className="h-4 w-4" />;
@@ -109,7 +104,7 @@ export default function McpServers({ selectedProvider, currentProjects }: McpSer
           label={t('mcpServersAdd.menuLabel')}
           icon={Plus}
           className="w-full sm:w-auto"
-          triggerClassName={`w-full sm:w-auto ${MCP_PROVIDER_BUTTON_CLASSES[selectedProvider]}`}
+          triggerClassName="w-full bg-primary text-primary-foreground hover:bg-primary/90 sm:w-auto"
           items={[
             {
               key: 'global',

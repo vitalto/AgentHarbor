@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // `ah`: lets an agent (or you) drive other AgentHarbor sessions from a shell.
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,12 +10,13 @@ const HELP = `Usage: ah <command> [options]
 
   projects                         Registered projects
   ls [--project P] [--recent N]    Live agent windows (or the N most recent conversations)
-  new [--provider claude|codex] [--project P] [--trust-folder] [text]
+  new [--provider claude|codex|opencode] [--project P] [--trust-folder] [text]
                                    Start a session (project defaults to the current directory)
   send <session> [text]            Send a message; a busy session queues it
   read <session> [--last N]        Last N messages (default 10)
   usage [session]                  Context use (default: the calling agent session)
-  models [--provider claude|codex]  Models and effort levels for --model / --effort
+  models [--provider claude|codex|opencode] [--project P]
+                                   Models and effort levels for --model / --effort
   notify [--title T] [text]        Push a notification to the user's subscribed browsers;
                                    inside an agent session it opens that session's chat
 
@@ -77,11 +79,15 @@ function pathKey(rawPath) {
     .replace(/\/+$/, '');
 }
 
+function matchProject(projects, wanted) {
+  return projects.find((candidate) => pathKey(candidate.fullPath) === pathKey(wanted))
+    ?? projects.find((candidate) => candidate.displayName.toLowerCase() === wanted.toLowerCase());
+}
+
 async function findProject(config, nameOrPath) {
   const projects = await api(config, 'GET', '/projects');
   const wanted = nameOrPath ?? process.cwd();
-  const project = projects.find((candidate) => pathKey(candidate.fullPath) === pathKey(wanted))
-    ?? projects.find((candidate) => candidate.displayName.toLowerCase() === wanted.toLowerCase());
+  const project = matchProject(projects, wanted);
   if (!project) {
     fail(`No project "${wanted}". Known: ${projects.map((candidate) => candidate.displayName).join(', ')}`);
   }
@@ -105,7 +111,8 @@ async function readStdin() {
 }
 
 function callingThreadId() {
-  return process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
+  return process.env.AH_OPENCODE_APP_SESSION_ID || process.env.CODEX_THREAD_ID
+    || process.env.CODEX_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
 }
 
 async function findOwnSessionId(config) {
@@ -118,7 +125,7 @@ async function findOwnSessionId(config) {
 }
 
 function sendBody(content, values) {
-  return { content, model: values.model, effort: values.effort };
+  return { content, model: values.model, effort: values.effort, clientMessageId: randomUUID() };
 }
 
 const commands = {
@@ -186,8 +193,12 @@ const commands = {
   async usage(config, { positionals: [sessionId] }) {
     const id = sessionId ?? (await findOwnSessionId(config));
     const usage = await api(config, 'GET', `/providers/sessions/${id}/token-usage`);
-    const percent = Math.round((usage.used / usage.total) * 100);
-    console.log(`session ${id}: context ${usage.used} of ${usage.total} tokens (${percent}%)`);
+    if (usage.total > 0) {
+      const percent = Math.round((usage.used / usage.total) * 100);
+      console.log(`session ${id}: context ${usage.used} of ${usage.total} tokens (${percent}%)`);
+    } else {
+      console.log(`session ${id}: ${usage.used} context tokens used`);
+    }
   },
 
   async notify(config, { values, positionals }) {
@@ -203,7 +214,12 @@ const commands = {
   },
 
   async models(config, { values }) {
-    const { models } = await api(config, 'GET', `/providers/${encodeURIComponent(values.provider ?? config.provider)}/models`);
+    const provider = values.provider ?? config.provider;
+    const project = provider !== 'opencode' ? null : values.project
+      ? await findProject(config, values.project)
+      : matchProject(await api(config, 'GET', '/projects'), process.cwd());
+    const query = project ? `?${new URLSearchParams({ workspacePath: project.fullPath })}` : '';
+    const { models } = await api(config, 'GET', `/providers/${encodeURIComponent(provider)}/models${query}`);
     for (const model of models.OPTIONS) {
       const efforts = model.effort?.values.map((effort) => effort.value).join('/') ?? '-';
       console.log(`${model.value.padEnd(14)} effort ${efforts}  ${model.label}`);

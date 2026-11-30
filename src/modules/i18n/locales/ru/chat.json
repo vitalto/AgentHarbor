@@ -162,6 +162,7 @@
   "providerSelection": {
     "title": "Выберите вашего AI-ассистента",
     "description": "Выберите провайдера для начала нового разговора",
+    "openCodeDefault": "Модель OpenCode по умолчанию",
     "selectModel": "Выбрать модель",
     "readyPrompt": {
       "claude": "Готов использовать Claude с {{model}}. Начните вводить сообщение ниже.",

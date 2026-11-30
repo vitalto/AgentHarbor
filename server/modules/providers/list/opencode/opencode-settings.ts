@@ -212,7 +212,7 @@ export class OpenCodeProviderModels implements IProviderModels {
         const session = await createOpenCodeSessionStore(profile).readSession(sessionId);
         const model = session.ok ? readJsonRecord(session.value?.model) : null;
         const providerID = readOptionalString(model?.providerID);
-        const modelID = readOptionalString(model?.modelID) ?? readOptionalString(model?.model);
+        const modelID = readOptionalString(model?.id) ?? readOptionalString(model?.modelID) ?? readOptionalString(model?.model);
         const variant = readOptionalString(model?.variant);
         if (providerID && modelID) return { model: providerID + '/' + modelID, ...(variant ? { effort: variant } : {}) };
       }

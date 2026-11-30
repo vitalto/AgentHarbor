@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { LLM_PROVIDER_NAMES } from '@/shared/constants';
 import { AgentMoveError, type AgentWindow } from '@/shared/hooks/useAgentWindows';
 
 type OutsideTmuxNoticeProps = {
@@ -11,7 +12,7 @@ type OutsideTmuxNoticeProps = {
 };
 
 /**
- * Shown above the composer when the viewed session's Claude runs in another
+ * Shown above the composer when the viewed session's agent runs in another
  * terminal (or twice). Moving ends that process — the server only does it while
  * Claude is idle there — and continues the session in tmux, where the chat can
  * drive it.
@@ -37,8 +38,8 @@ export default function OutsideTmuxNotice({ agent, hasPendingMessage, onMove, on
     }
   };
 
-  const codex = agent.provider === 'codex';
-  const message = codex ? 'Codex has this conversation open in another client. Close it there to continue here in tmux.' : agent.duplicateProcesses
+  const canMove = (agent.provider ?? 'claude') === 'claude';
+  const message = !canMove ? `${LLM_PROVIDER_NAMES[agent.provider ?? 'claude']} has this conversation open in another client. Close it there to continue here in tmux.` : agent.duplicateProcesses
     ? 'Two Claude processes hold this session, so both write its history. Close the copy outside tmux to keep only this one.'
     : hasPendingMessage
       ? `This session runs in ${where} (pid ${agent.pid}). Move it to tmux to send your message from here? Claude there is closed first, only if it is idle.`
@@ -51,7 +52,7 @@ export default function OutsideTmuxNotice({ agent, hasPendingMessage, onMove, on
     >
       <span className="min-w-0 flex-1">{message}</span>
       {moveError && <span className="basis-full text-red-600 dark:text-red-400">{moveError}</span>}
-      {!codex && <div className="flex shrink-0 gap-2">
+      {canMove && <div className="flex shrink-0 gap-2">
         {canForce && (
           <button
             type="button"

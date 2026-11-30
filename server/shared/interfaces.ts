@@ -114,7 +114,7 @@ export interface IProviderModels {
   /**
    * Returns the curated predefined catalog owned by this provider adapter.
    */
-  getSupportedModels(): Promise<ProviderModelsDefinition>;
+  getSupportedModels(options?: { workspacePath?: string }): Promise<ProviderModelsDefinition>;
 
   /**
    * Reads the model the provider itself believes one session is running with.
@@ -125,7 +125,7 @@ export interface IProviderModels {
    * are read-only and must fall back to the catalog default when the
    * provider-specific lookup finds nothing.
    */
-  getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel>;
+  getCurrentActiveModel(sessionId?: string, options?: { workspacePath?: string }): Promise<ProviderCurrentActiveModel>;
 }
 
 // ---------------------------
@@ -140,7 +140,7 @@ export interface IProviderAuth {
   /**
    * Checks whether the provider is installed and has usable credentials.
    */
-  getStatus(): Promise<ProviderAuthStatus>;
+  getStatus(options?: { workspacePath?: string }): Promise<ProviderAuthStatus>;
 }
 
 // ---------------------------

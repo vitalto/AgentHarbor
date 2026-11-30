@@ -637,16 +637,12 @@ export function useChatComposerState({
   // queued message keeps the provider settings it was composed under even if
   // it is later dispatched outside this composer (app-level auto-send).
   const buildSendOptions = useCallback((currentInput: string): QueuedSendOptions => {
-    const getToolsSettings = () => readUserPreference(
-      PROVIDER_PERMISSION_PREFERENCE_KEYS[provider],
-      {
-        allowedTools: [],
-        disallowedTools: [],
-        skipPermissions: false,
-      },
-    );
-
-    const toolsSettings = getToolsSettings();
+    const preferenceKey = PROVIDER_PERMISSION_PREFERENCE_KEYS[provider];
+    const toolsSettings = preferenceKey ? readUserPreference(preferenceKey, {
+      allowedTools: [],
+      disallowedTools: [],
+      skipPermissions: false,
+    }) : undefined;
 
     return {
       model: currentProviderModel,

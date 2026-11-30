@@ -412,17 +412,18 @@ export const api = {
   // Provider (coding agent) endpoints — models, capabilities, sessions, MCP, skills.
   providers: {
     capabilities: () => get('/api/providers/capabilities'),
-    authStatus: (provider: string) =>
-      get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
+    authStatus: (provider: string, workspacePath?: string) =>
+      get(`/api/providers/${encodeURIComponent(provider)}/auth/status${query({ workspacePath })}`),
     claudeSettingsPermissions: () => get('/api/providers/claude/settings-permissions'),
 
-    models: (provider: string) => get(`/api/providers/${provider}/models`),
-    createModel: (provider: string, input: unknown) =>
-      post(`/api/providers/${provider}/models`, input),
-    updateModel: (provider: string, recordId: string | number, input: unknown) =>
-      patch(`/api/providers/${provider}/models/${recordId}`, input),
-    deleteModel: (provider: string, recordId: string | number) =>
-      del(`/api/providers/${provider}/models/${recordId}`),
+    models: (provider: string, workspacePath?: string) =>
+      get(`/api/providers/${provider}/models${query({ workspacePath })}`),
+    createModel: (provider: string, input: unknown, workspacePath?: string) =>
+      post(`/api/providers/${provider}/models${query({ workspacePath })}`, input),
+    updateModel: (provider: string, recordId: string | number, input: unknown, workspacePath?: string) =>
+      patch(`/api/providers/${provider}/models/${recordId}${query({ workspacePath })}`, input),
+    deleteModel: (provider: string, recordId: string | number, workspacePath?: string) =>
+      del(`/api/providers/${provider}/models/${recordId}${query({ workspacePath })}`),
 
     createSession: (payload: {
       provider: string;

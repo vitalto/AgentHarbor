@@ -357,6 +357,9 @@
       "codex": {
         "description": "CLI-ассистент OpenAI Codex"
       },
+      "opencode": {
+        "description": "CLI-ассистент OpenCode"
+      },
       "claude": {
         "description": "AI-ассистент Anthropic Claude"
       }

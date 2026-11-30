@@ -9,7 +9,7 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelActions,
   ProviderModelOption,
   ProviderModelsDefinition } from '@/shared/types';
-import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE, LLM_PROVIDERS } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
@@ -23,13 +23,6 @@ const toProviderEffortOptions = (
   values: readonly string[],
 ): NonNullable<ProviderModelOption['effort']>['values'] => values.map((value) => ({ value }));
 
-const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
-  claude: 'default',
-  codex: 'default',
-};
-
-const PROVIDERS: LLMProvider[] = ['claude', 'codex'];
-
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
 
@@ -39,7 +32,7 @@ const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-
  * source of truth; this mirror exists so the composer renders sensibly on
  * first paint and when the capabilities request fails.
  */
-const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
+const FALLBACK_PERMISSION_MODES: Partial<Record<LLMProvider, PermissionMode[]>> = {
   codex: ['default'],
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
@@ -104,6 +97,15 @@ type SessionSelectionApiResponse = {
   };
 };
 
+async function fetchProviderModels(
+  provider: LLMProvider,
+  workspacePath?: string,
+): Promise<ProviderModelsDefinition | null> {
+  const response = await api.providers.models(provider, workspacePath);
+  const body = (await response.json()) as ProviderModelsApiResponse;
+  return body.success ? body.data?.models ?? null : null;
+}
+
 type SessionProviderSelection = {
   provider: LLMProvider;
   sessionId: string;
@@ -115,7 +117,7 @@ const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): strin
   `${provider}:${sessionId}`
 );
 
-export function useChatProviderState({ selectedSession, selectedProject: _selectedProject }: UseChatProviderStateArgs) {
+export function useChatProviderState({ selectedSession, selectedProject }: UseChatProviderStateArgs) {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
@@ -126,14 +128,14 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
   const [providerModels, setProviderModels] = useState<Record<LLMProvider, string>>(() => {
-    return PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
+    return LLM_PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
       acc[targetProvider] = localStorage.getItem(providerModelStorageKey(targetProvider))
-        || FALLBACK_DEFAULT_MODEL[targetProvider];
+        || 'default';
       return acc;
     }, {} as Record<LLMProvider, string>);
   });
   const [providerEfforts, setProviderEfforts] = useState<Partial<Record<LLMProvider, string>>>(() => {
-    return PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
+    return LLM_PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
       acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || DEFAULT_EFFORT_VALUE;
       return acc;
     }, {});
@@ -153,9 +155,12 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   const [providerModelCatalog, setProviderModelCatalog] = useState<
     Partial<Record<LLMProvider, ProviderModelsDefinition>>
   >({});
-  const [providerModelsLoading, setProviderModelsLoading] = useState(true);
+  const [sharedModelCatalogLoading, setSharedModelCatalogLoading] = useState(true);
+  const [openCodeCatalogLoading, setOpenCodeCatalogLoading] = useState(true);
 
-  const providerModelsRequestIdRef = useRef(0);
+  const workspacePath = selectedProject?.fullPath;
+  const workspacePathRef = useRef(workspacePath);
+  workspacePathRef.current = workspacePath;
   const sessionSelectionLoadRequestIdRef = useRef(0);
   const sessionModelMutationIdRef = useRef(0);
   const sessionEffortMutationIdRef = useRef(0);
@@ -178,53 +183,33 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     localStorage.setItem(`${targetProvider}-effort`, effort);
   }, []);
 
-  const loadProviderModels = useCallback(async () => {
-    const requestId = providerModelsRequestIdRef.current + 1;
-    providerModelsRequestIdRef.current = requestId;
-    setProviderModelsLoading(true);
-
-    try {
-      const results = await Promise.allSettled(
-        PROVIDERS.map(async (p) => {
-          const response = await api.providers.models(p);
-          const body = (await response.json()) as ProviderModelsApiResponse;
-          if (!body.success || !body.data?.models) {
-            return null;
-          }
-
-          return body.data.models;
-        }),
-      );
-
-      if (providerModelsRequestIdRef.current !== requestId) {
-        return;
+  useEffect(() => {
+    let cancelled = false;
+    const providers = LLM_PROVIDERS.filter((id) => id !== 'opencode');
+    void Promise.allSettled(providers.map(async (id) => {
+      const models = await fetchProviderModels(id);
+      if (!cancelled && models) {
+        setProviderModelCatalog((previous) => ({ ...previous, [id]: models }));
       }
-
-      const nextCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>> = {};
-
-      PROVIDERS.forEach((p, i) => {
-        const result = results[i];
-        const entry = result.status === 'fulfilled' && result.value;
-        if (!entry) {
-          return;
-        }
-
-        nextCatalog[p] = entry;
-      });
-
-      setProviderModelCatalog(nextCatalog);
-    } catch (error) {
-      console.error('Error loading provider models:', error);
-    } finally {
-      if (providerModelsRequestIdRef.current === requestId) {
-        setProviderModelsLoading(false);
-      }
-    }
+    })).then(() => {
+      if (!cancelled) setSharedModelCatalogLoading(false);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
-    void loadProviderModels();
-  }, [loadProviderModels]);
+    let cancelled = false;
+    setOpenCodeCatalogLoading(true);
+    setProviderModelCatalog(({ opencode: _previousCatalog, ...otherCatalogs }) => otherCatalogs);
+    void fetchProviderModels('opencode', workspacePath).then((models) => {
+      if (!cancelled && models) setProviderModelCatalog((previous) => ({ ...previous, opencode: models }));
+    }).catch((error) => {
+      if (!cancelled) console.error('Error loading OpenCode models:', error);
+    }).finally(() => {
+      if (!cancelled) setOpenCodeCatalogLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [workspacePath]);
 
   useEffect(() => {
     let cancelled = false;
@@ -360,7 +345,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   useEffect(() => {
     const reconciledModels: Partial<Record<LLMProvider, string>> = {};
 
-    for (const targetProvider of PROVIDERS) {
+    for (const targetProvider of LLM_PROVIDERS) {
       const catalog = providerModelCatalog[targetProvider];
       if (!catalog) {
         continue;
@@ -387,7 +372,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     const nextEfforts: Partial<Record<LLMProvider, string>> = {};
     let hasUpdates = false;
 
-    for (const targetProvider of PROVIDERS) {
+    for (const targetProvider of LLM_PROVIDERS) {
       const currentEffort = providerEfforts[targetProvider] ?? DEFAULT_EFFORT_VALUE;
       const nextEffort = reconcileStoredEffort(targetProvider, providerModels[targetProvider], currentEffort);
       if (nextEffort === currentEffort) {
@@ -709,11 +694,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     targetProvider: LLMProvider,
     models: ProviderModelsDefinition,
   ) => {
-    setProviderModelCatalog((previous) => ({
-      ...previous,
-      [targetProvider]: models,
-    }));
-  }, []);
+    if (targetProvider === 'opencode' && workspacePath !== workspacePathRef.current) return false;
+    setProviderModelCatalog((previous) => ({ ...previous, [targetProvider]: models }));
+    return true;
+  }, [workspacePath]);
 
   const readModelMutationResponse = useCallback(async (
     response: Response,
@@ -733,10 +717,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     targetProvider: LLMProvider,
     input: CustomProviderModelInput,
   ) => {
-    const response = await api.providers.createModel(targetProvider, input);
+    const response = await api.providers.createModel(targetProvider, input, targetProvider === 'opencode' ? workspacePath : undefined);
     const result = await readModelMutationResponse(response);
     applyProviderCatalog(targetProvider, result.models);
-  }, [applyProviderCatalog, readModelMutationResponse]);
+  }, [applyProviderCatalog, readModelMutationResponse, workspacePath]);
 
   const updateCustomModel = useCallback(async (
     targetProvider: LLMProvider,
@@ -747,9 +731,9 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       throw new Error('This model cannot be edited.');
     }
 
-    const response = await api.providers.updateModel(targetProvider, existing.recordId, input);
+    const response = await api.providers.updateModel(targetProvider, existing.recordId, input, targetProvider === 'opencode' ? workspacePath : undefined);
     const result = await readModelMutationResponse(response);
-    applyProviderCatalog(targetProvider, result.models);
+    if (!applyProviderCatalog(targetProvider, result.models)) return;
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.model.value);
@@ -767,6 +751,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     readModelMutationResponse,
     sessionModel,
     setStoredProviderModel,
+    workspacePath,
   ]);
 
   const removeCustomModel = useCallback(async (
@@ -777,9 +762,9 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       throw new Error('This model cannot be deleted.');
     }
 
-    const response = await api.providers.deleteModel(targetProvider, existing.recordId);
+    const response = await api.providers.deleteModel(targetProvider, existing.recordId, targetProvider === 'opencode' ? workspacePath : undefined);
     const result = await readModelMutationResponse(response);
-    applyProviderCatalog(targetProvider, result.models);
+    if (!applyProviderCatalog(targetProvider, result.models)) return;
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.models.DEFAULT);
@@ -797,6 +782,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     readModelMutationResponse,
     sessionModel,
     setStoredProviderModel,
+    workspacePath,
   ]);
 
   const providerModelActions = useMemo<ProviderModelActions>(() => ({
@@ -821,7 +807,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     selectPermissionMode,
     cyclePermissionMode,
     providerModelCatalog,
-    providerModelsLoading,
+    providerModelsLoading: sharedModelCatalogLoading || openCodeCatalogLoading,
     providerModelActions,
     selectProviderModel,
     selectProviderEffort,
