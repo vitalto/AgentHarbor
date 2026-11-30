@@ -15,6 +15,11 @@ type OpenCodeSessionArchivedEvent = {
   timestamp: string;
 };
 
+type SessionSidebarDelta = {
+  event: SessionUpsertedEvent | OpenCodeSessionArchivedEvent;
+  projectPath: string | null;
+};
+
 /**
  * The single producer of the `session_upserted` delta.
  *
@@ -28,10 +33,10 @@ type OpenCodeSessionArchivedEvent = {
  * into its canonical app-session row, so a merge announced by any other path
  * left a stale duplicate in the sidebar. One builder, one shape.
  */
-async function buildSessionUpsertedEvent(
+async function buildSessionSidebarDelta(
   sessionIdOrProviderSessionId: string,
   { announceArchives = false }: { announceArchives?: boolean } = {},
-): Promise<SessionUpsertedEvent | OpenCodeSessionArchivedEvent | null> {
+): Promise<SessionSidebarDelta | null> {
   // Resolving by provider id first covers the watcher, which only ever sees
   // the id written in the transcript. For a row where the two ids are equal
   // — legacy rows, and any session indexed from disk before its mapping
@@ -43,28 +48,28 @@ async function buildSessionUpsertedEvent(
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
   if (row.isArchived) {
     if (!announceArchives || row.provider !== 'opencode') return null;
-    return {
+    const event: OpenCodeSessionArchivedEvent = {
       kind: 'session_archived',
       sessionId: row.session_id,
       providerSessionId: row.provider_session_id ?? null,
       provider: 'opencode',
-      ...(project && projectPath && { projectId: project.project_id, projectSessionTotal: sessionsDb.countSessionsByProjectPath(projectPath) }),
+      ...(project && { projectId: project.project_id }),
       timestamp: new Date().toISOString(),
     };
+    return { event, projectPath };
   }
 
   const displayName = project?.custom_project_name?.trim()
     ? project.custom_project_name
     : await generateDisplayName(path.basename(projectPath ?? '') || (projectPath ?? ''), projectPath);
 
-  return {
+  const event: SessionUpsertedEvent = {
     kind: 'session_upserted',
     sessionId: row.session_id,
     providerSessionId: row.provider_session_id ?? null,
     // The column is a plain TEXT and typed as `string` on the row, but only
     // provider adapters ever write it.
     provider: row.provider as SessionUpsertedEvent['provider'],
-    ...(projectPath && row.provider === 'opencode' && { projectSessionTotal: sessionsDb.countSessionsByProjectPath(projectPath) }),
     session: {
       id: row.session_id,
       summary: row.custom_name || '',
@@ -82,12 +87,26 @@ async function buildSessionUpsertedEvent(
       : null,
     timestamp: new Date().toISOString(),
   };
+  return { event, projectPath };
 }
 
-function sendToConnectedClients(payloads: string[]): void {
-  if (payloads.length === 0) {
+function sendToConnectedClients(deltas: SessionSidebarDelta[]): void {
+  if (deltas.length === 0 || !connectedClients.size) {
     return;
   }
+
+  // Event preparation can await project metadata. Count committed rows after it
+  // finishes so all frames for a project use the same total at transmission.
+  const projectTotals = new Map<string, number>();
+  const payloads = deltas.map(({ event, projectPath }) => {
+    if (!projectPath) return JSON.stringify(event);
+    let total = projectTotals.get(projectPath);
+    if (total === undefined) {
+      total = sessionsDb.countSessionsByProjectPath(projectPath);
+      projectTotals.set(projectPath, total);
+    }
+    return JSON.stringify({ ...event, projectSessionTotal: total });
+  });
 
   connectedClients.forEach((client) => {
     if (client.readyState === WS_OPEN_STATE) {
@@ -100,9 +119,9 @@ function sendToConnectedClients(payloads: string[]): void {
 
 /** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string): Promise<void> {
-  const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
-  if (event) {
-    sendToConnectedClients([JSON.stringify(event)]);
+  const delta = await buildSessionSidebarDelta(sessionIdOrProviderSessionId);
+  if (delta) {
+    sendToConnectedClients([delta]);
   }
 }
 
@@ -115,16 +134,13 @@ export async function broadcastSessionUpsertedBatch(
   sessionIds: Iterable<string>,
 ): Promise<void> {
   if (!connectedClients.size) return;
-  const payloads: string[] = [];
+  const deltas: SessionSidebarDelta[] = [];
   for (const sessionId of sessionIds) {
-    const event = await buildSessionUpsertedEvent(sessionId, { announceArchives: true });
-    if (event) {
-      payloads.push(JSON.stringify(event));
+    const delta = await buildSessionSidebarDelta(sessionId, { announceArchives: true });
+    if (delta) {
+      deltas.push(delta);
     }
   }
 
-  sendToConnectedClients(payloads);
+  sendToConnectedClients(deltas);
 }
-
-/** @internal Exported for the broadcast tests, which assert the payload shape directly. */
-export { buildSessionUpsertedEvent };

@@ -230,3 +230,24 @@ test('OpenCode deltas keep the authoritative project total and the loaded pagina
   act(() => emit({ kind: 'session_archived', sessionId: 'unloaded-archived', provider: 'opencode', projectId: project.projectId, projectSessionTotal: 24 }));
   assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 24, hasMore: true });
 });
+
+test.each([
+  ['opencode', 'claude'],
+  ['claude', 'opencode'],
+])('the sidebar counts simultaneous %s and %s insertions once each', async (firstProvider, secondProvider) => {
+  const project = buildProject([{
+    id: 'existing', summary: 'existing', lastActivity: '2025-12-01T00:00:00.000Z', __provider: 'codex',
+  }]);
+  respondWith([project]);
+  const { result } = await renderProjectsState(vi.fn(), 'existing');
+  await waitFor(() => assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 1, hasMore: false }));
+
+  for (const provider of [firstProvider, secondProvider]) {
+    const upsert = buildUpsert(null);
+    const sessionId = `${provider}-new`;
+    act(() => emit({ ...upsert, provider, sessionId, projectSessionTotal: 3, session: { ...upsert.session, id: sessionId } }));
+  }
+
+  assert.deepEqual(result.current.projects[0]?.sessions?.map(({ id }) => id).sort(), ['claude-new', 'existing', 'opencode-new']);
+  assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 3, hasMore: false });
+});

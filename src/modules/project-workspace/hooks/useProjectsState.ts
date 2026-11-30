@@ -226,14 +226,14 @@ const applyProjectSessionTotal = (project: Project, total: number): Project => {
   return { ...project, sessionMeta: { ...project.sessionMeta, total, hasMore } };
 };
 
-/** Paged OpenCode deltas use the same second-resolution activity and session ID order as the server. */
+/** Paged sidebar deltas use the same second-resolution activity and session ID order as the server. */
 const isNewerProjectSession = (incoming: ProjectSession, existing: ProjectSession): boolean => {
   const incomingTime = Math.floor(Date.parse(incoming.lastActivity ?? '') / 1000);
   const existingTime = Math.floor(Date.parse(existing.lastActivity ?? '') / 1000);
   return incomingTime > existingTime || incomingTime === existingTime && incoming.id > existing.id;
 };
 
-/** Updates visible rows and preserves the loaded prefix when OpenCode reconciles older sessions. */
+/** Updates visible rows and preserves the loaded prefix when the index reconciles older sessions. */
 const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent): Project => {
   const sessions = project.sessions ?? [];
   const aliasIds = getSessionAliasIds(event);

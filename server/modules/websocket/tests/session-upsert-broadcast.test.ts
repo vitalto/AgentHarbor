@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import {
   broadcastSessionUpserted,
   broadcastSessionUpsertedBatch,
@@ -56,6 +56,7 @@ test('an upsert always carries the provider session id', async () => {
     assert.equal(connection.frames[0].kind, 'session_upserted');
     assert.equal(connection.frames[0].sessionId, 'app-1');
     assert.equal(connection.frames[0].providerSessionId, 'native-1');
+    assert.equal(connection.frames[0].projectSessionTotal, 1);
   });
 });
 
@@ -154,7 +155,67 @@ test('the watcher removes a natively archived OpenCode row from live sidebars', 
   });
 });
 
-test('OpenCode upserts and archives carry the actual active project count', async () => {
+const mixedBatchOrders = [
+  ['ses_open', 'claude-new'],
+  ['claude-new', 'ses_open'],
+];
+
+for (const sessionIds of mixedBatchOrders) {
+  test(`mixed-provider frames carry the same active project total in order ${sessionIds.join(', ')}`, async () => {
+    await withIsolatedDatabase(async () => {
+      const projectPath = '/workspace/demo';
+      sessionsDb.createSession('codex-existing', 'codex', projectPath);
+      sessionsDb.createSession('ses_open', 'opencode', projectPath);
+      sessionsDb.createSession('claude-new', 'claude', projectPath);
+      const connection = new FakeConnection();
+      connectedClients.add(connection as never);
+
+      await broadcastSessionUpsertedBatch(sessionIds);
+      await broadcastSessionUpserted('codex-existing');
+
+      assert.deepEqual(connection.frames.map((frame) => [frame.sessionId, frame.projectSessionTotal]), [
+        [sessionIds[0], 3], [sessionIds[1], 3], ['codex-existing', 3],
+      ]);
+    });
+  });
+}
+
+test('batch totals include writes committed while building earlier frames', async (t) => {
+  await withIsolatedDatabase(async () => {
+    const projectPath = '/workspace/demo';
+    sessionsDb.createSession('ses_first', 'opencode', projectPath);
+    sessionsDb.createSession('ses_second', 'opencode', projectPath);
+    sessionsDb.createSession('another-project', 'codex', '/workspace/other');
+    const getSession = sessionsDb.getSessionByProviderSessionId.bind(sessionsDb);
+    t.mock.method(sessionsDb, 'getSessionByProviderSessionId', (id: string) => {
+      if (id === 'ses_second') sessionsDb.createSession('claude-later', 'claude', projectPath);
+      return getSession(id);
+    });
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+
+    await broadcastSessionUpsertedBatch(['ses_first', 'ses_second', 'another-project']);
+
+    assert.deepEqual(connection.frames.map((frame) => frame.projectSessionTotal), [3, 3, 1]);
+  });
+});
+
+test('a session without a known project path omits the total', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession('without-project', 'claude', '/workspace/demo');
+    getConnection().prepare('UPDATE sessions SET project_path = NULL WHERE session_id = ?').run('without-project');
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+
+    await broadcastSessionUpserted('without-project');
+
+    assert.equal(connection.frames[0].kind, 'session_upserted');
+    assert.equal(connection.frames[0].project, null);
+    assert.ok(!('projectSessionTotal' in connection.frames[0]));
+  });
+});
+
+test('OpenCode archive deltas carry the actual active project count', async () => {
   await withIsolatedDatabase(async () => {
     const projectPath = '/workspace/demo';
     sessionsDb.createSession('ses_open', 'opencode', projectPath);
@@ -163,7 +224,7 @@ test('OpenCode upserts and archives carry the actual active project count', asyn
     connectedClients.add(connection as never);
     await broadcastSessionUpsertedBatch(['ses_open', 'claude-other']);
     assert.equal(connection.frames[0].projectSessionTotal, 2);
-    assert.equal(connection.frames[1].projectSessionTotal, undefined);
+    assert.equal(connection.frames[1].projectSessionTotal, 2);
 
     sessionsDb.updateSessionIsArchived('ses_open', true);
     await broadcastSessionUpsertedBatch(['ses_open']);
