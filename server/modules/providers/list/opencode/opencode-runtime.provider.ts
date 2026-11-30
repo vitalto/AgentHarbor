@@ -103,7 +103,10 @@ function applyEvents(appId: string, stream: Stream, observation: Observation, se
 async function emitHistory(holder: Holder, userId: string | undefined, send: (msg: NormalizedMessage) => void) {
   if (!holder.sessionId || !userId) return;
   const result = await openCodeSessions.fetchHistory(holder.appId, { providerSessionId: holder.sessionId, projectPath: holder.cwd, fromUserId: userId });
-  for (const message of result.messages) send(message);
+  for (const message of result.messages) {
+    if (message.role === 'user' && message.id !== userId) break;
+    send(message);
+  }
 }
 
 const watches = new Map<string, { viewers: Set<Viewer>; stream: Stream; holder: Holder | null }>();
@@ -111,7 +114,7 @@ const running = new Set<string>();
 
 async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watches.get>>) {
   const emit = (message: NormalizedMessage) => {
-    if (running.has(id)) return;
+    if (running.has(id) || watches.get(id) !== watch) return;
     const frame = JSON.stringify(message);
     for (const viewer of watch.viewers) if (viewer.readyState === 1) viewer.send(frame);
   };
@@ -163,6 +166,15 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
     }
     await delay(watch.holder ? 350 : 1500);
   }
+}
+
+function resumeWatching(holder: Holder, cursor: number) {
+  const prior = watches.get(holder.appId);
+  if (!prior) return;
+  const next = { viewers: prior.viewers, holder, stream: state(holder.generation, cursor) };
+  next.stream.activity = 'idle';
+  watches.set(holder.appId, next);
+  void watchLoop(holder.appId, next);
 }
 
 /** Server and Shell gateway use the owned native pane for Terminal, reconnect observations and verified input. */
@@ -262,10 +274,10 @@ export const openCodeRuntime: IProviderRuntime = {
       const holder: Holder = typeof options.preparedOpenCodeWindow === 'function'
         ? options.preparedOpenCodeWindow() : await openCodeTerminal.ensure(id);
       const initial = await openCodeWindows.observe(holder);
-      const stream = state(initial.generation, initial.cursor);
       const receipt = await openCodeWindows.send(holder, command, (beforeCursor) => {
         if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor);
       });
+      const stream = state(holder.generation, receipt.receiptCursor);
       await bind(holder, receipt.sessionId);
       writer.setSessionId?.(receipt.sessionId);
       if (clientId) openCodeDb.accept(id, clientId, receipt.messageId);
@@ -273,17 +285,24 @@ export const openCodeRuntime: IProviderRuntime = {
       await emitHistory(holder, receipt.messageId, send);
       for (;;) {
         const snapshot = await openCodeWindows.observe(holder, stream.cursor);
-        applyEvents(id, stream, snapshot, send);
-        if (snapshot.gap) await emitHistory(holder, receipt.messageId, send);
-        const ended = snapshot.events.slice().reverse().find(e => ['session.execution.succeeded','session.execution.failed','session.execution.interrupted'].includes(e.type));
+        if (snapshot.gap && snapshot.lastUser?.id !== receipt.messageId) {
+          await emitHistory(holder, receipt.messageId, send);
+          resumeWatching(holder, 0);
+          throw Error('OpenCode completion was not observed before the next native turn.');
+        }
+        // The snapshot describes the latest turn. Its ring can contain the end of our turn and the next one's output.
+        const ended = snapshot.events.find(event => ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type));
+        const owned = ended ? { ...snapshot, cursor: ended.seq, activity: 'idle' as const,
+          events: snapshot.events.filter(event => event.seq <= ended.seq) } : snapshot;
+        applyEvents(id, stream, { ...owned, turn: receipt.receiptCursor }, send);
         if (ended || snapshot.activity === 'idle' && snapshot.lastUser?.id === receipt.messageId && snapshot.turn !== initial.turn) {
           await emitHistory(holder, receipt.messageId, send);
           send(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: ended?.type === 'session.execution.failed' ? 1 : 0,
             aborted: ended?.type === 'session.execution.interrupted' }));
-          const watch = watches.get(id);
-          if (watch) { watch.stream = state(holder.generation, snapshot.cursor); watch.stream.activity = 'idle'; watch.holder = holder; }
+          resumeWatching(holder, stream.cursor);
           return;
         }
+        if (snapshot.gap) await emitHistory(holder, receipt.messageId, send);
         await delay(130);
       }
     } catch (error) {

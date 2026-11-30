@@ -309,7 +309,7 @@ export function createOpenCodeWindows(options: {
             && receipt.sessionID === destination && receipt.digest === expected && s.lastUser?.id === receipt.id && s.lastUser.digest === expected) {
             await assertOwned(h);
             h.sessionId = destination;
-            return { sessionId: destination, messageId: receipt.id };
+            return { sessionId: destination, messageId: receipt.id, receiptCursor: receipt.seq };
           }
         }
         await sleep();
