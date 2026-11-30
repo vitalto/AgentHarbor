@@ -353,6 +353,11 @@ export function createOpenCodeWindows(options: {
     if ((!text && !attachments.length) || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
     if (runtimeGuard && (attachments.length || selection || /[\n\t]/.test(text))) throw Error('Invalid OpenCode Runtime prompt.');
     return exclusive(h, async () => {
+      if (attachments.length) {
+        // A detached mobile viewer can leave the file picker's exact paths truncated.
+        await assertOwned(h);
+        await tmux.restoreShrunkWindow(h.pane.windowId);
+      }
       const start = await fresh(h);
       ready(h, start, emptyDraft);
       await composerFooter(h, start);
