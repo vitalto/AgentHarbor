@@ -402,7 +402,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       const recordedSelection = readRecordedSessionSelection(provider, normalizedSessionId);
       if (provider === 'opencode' && recordedSelection) {
         const observed = await openCodeTerminal.currentSelection(normalizedSessionId);
-        if (observed) return { provider, sessionId: normalizedSessionId, ...observed, source: 'provider' };
+        if (observed) return { provider, sessionId: normalizedSessionId, source: 'provider', ...observed };
       }
       if (provider !== 'opencode' && recordedSelection?.model) {
         return {

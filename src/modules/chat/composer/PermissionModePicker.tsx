@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 
 import { api } from '@/shared/api';
@@ -17,6 +17,7 @@ type Mode = string;
 type PermissionModePickerProps = {
   sessionId: string;
   provider?: 'claude' | 'opencode';
+  isActive?: boolean;
   onApplied?: () => void;
 };
 
@@ -25,28 +26,34 @@ type PermissionModePickerProps = {
  * Shift+Tab in the window until Claude shows the chosen mode, exactly as a
  * user at the terminal would.
  */
-export default function PermissionModePicker({ sessionId, provider = 'claude', onApplied }: PermissionModePickerProps) {
+export default function PermissionModePicker({ sessionId, provider = 'claude', isActive = true, onApplied }: PermissionModePickerProps) {
   // Primary agents are scoped to this native OpenCode project and can include custom agents.
   const [agents, setAgents] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // A response started before switching tabs or sessions must not replace the visible native state.
+  const loadSequence = useRef(0);
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     try {
       const response = await (provider === 'opencode' ? api.providers.sessionActiveModel(provider, sessionId) : api.providers.permissionMode(sessionId));
       const body = (await response.json()) as { data?: { mode?: Mode | null; agent?: string | null; agents?: string[] } };
+      if (sequence !== loadSequence.current) return;
       setMode(provider === 'opencode' ? body.data?.agent ?? null : body.data?.mode ?? null);
       if (provider === 'opencode') setAgents(body.data?.agents ?? []);
     } catch {
-      setMode(null);
+      if (sequence === loadSequence.current) setMode(null);
     }
   }, [sessionId, provider]);
 
   useEffect(() => {
+    if (!isActive) return;
     setError(null);
     void load();
-  }, [load]);
+    return () => { loadSequence.current++; };
+  }, [isActive, load]);
 
   const choose = async (target: Mode) => {
     setIsSwitching(true);

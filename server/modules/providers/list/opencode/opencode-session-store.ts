@@ -258,6 +258,17 @@ export function createOpenCodeSessionStore(profile: Profile) {
   }
 
   return {
+    async readSelection(id: string) {
+      // Read the saved choice and its user boundary in one native SQLite snapshot.
+      const result = await query<{ model: string | null; agent: string | null; last_user: string | null }>(`
+        SELECT s.model, s.agent, (
+          SELECT id FROM session_message WHERE session_id = s.id AND type = 'user' ORDER BY seq DESC, id DESC LIMIT 1
+        ) AS last_user FROM session_v2 s WHERE s.id = ?
+      `, [id]);
+      if (!result.ok || !result.value.length) return null;
+      const row = result.value[0];
+      return { model: parseData(row.model), agent: row.agent, lastUser: row.last_user };
+    },
     async lastReplyModel(id: string) {
       const result = await query<{ model: string | null }>(`
         SELECT json_extract(data, '$.model') AS model FROM session_message

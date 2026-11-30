@@ -255,13 +255,18 @@ export const openCodeTerminal = {
         agent: state.selection?.agent ?? null, agents: state.selection?.agents ?? [] };
     }
     const session = target(id);
-    if (!session.sessionId) return null;
+    const pending = holder ? undefined : openCodeDb.pendingSelection(id);
+    if (!session.sessionId && !pending) return null;
     const profile = await openCodeProfileFor(id, session.cwd, { readOnly: true });
-    const stored = await createOpenCodeSessionStore(profile).readSession(session.sessionId);
-    if (!stored.ok || !stored.value?.model) return null;
-    const { providerID, id: model, variant } = stored.value.model;
+    const stored = session.sessionId ? await createOpenCodeSessionStore(profile).readSelection(session.sessionId) : null;
+    if (pending && pending.native_id === session.sessionId
+      && (session.sessionId ? stored !== null && stored.lastUser === pending.last_user : pending.last_user === null)) {
+      return { model: pending.model, effort: pending.variant, agent: pending.agent, agents: [], source: 'session' as const };
+    }
+    if (!stored?.model) return null;
+    const { providerID, id: model, variant } = stored.model;
     return typeof providerID === 'string' && typeof model === 'string'
-      ? { model: providerID + '/' + model, effort: readOptionalString(variant) ?? null, agent: stored.value.agent, agents: [] } : null;
+      ? { model: providerID + '/' + model, effort: readOptionalString(variant) ?? null, agent: stored.agent, agents: [] } : null;
   },
   async lastReply(id: string) {
     const session = target(id);

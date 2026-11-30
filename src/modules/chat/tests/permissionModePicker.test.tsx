@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { test, vi } from 'vitest';
 
@@ -18,7 +18,7 @@ const setPermissionMode = vi.fn(async (_sessionId: string, mode: string) => {
 vi.mock('@/shared/api', () => ({
   api: {
     providers: {
-      sessionActiveModel: () => Promise.resolve(new Response(JSON.stringify({ data: { agent, agents: ['plan', 'review'] } }))),
+      sessionActiveModel: (_provider: string, id: string) => Promise.resolve(new Response(JSON.stringify({ data: { agent, agents: id === 'same' ? ['build', 'plan'] : ['plan', 'review'] } }))),
       setOpenCodeAgent,
       permissionMode: vi.fn(async () => new Response(JSON.stringify({ success: true, data: { mode: currentMode } }))),
       setPermissionMode: (sessionId: string, mode: string) => setPermissionMode(sessionId, mode),
@@ -50,4 +50,17 @@ test('the OpenCode agent picker uses the agents visible in this session', async 
   await act(async () => { fireEvent.change(control, { target: { value: 'review' } }); });
   assert.equal(control.value, 'review');
   assert.deepEqual(setOpenCodeAgent.mock.calls, [['native', 'review']]);
+});
+
+test('returning to the same mounted Chat reads an agent changed in Shell without focusing the picker', async () => {
+  const { default: PermissionModePicker } = await import('@/modules/chat/composer/PermissionModePicker');
+  const picker = (isActive: boolean) => <PermissionModePicker sessionId="same" provider="opencode" isActive={isActive} />;
+  agent = 'build';
+  const view = render(picker(true));
+  const select = screen.getByRole('combobox', { name: 'OpenCode agent' }) as HTMLSelectElement;
+  await waitFor(() => assert.equal(select.value, 'build'));
+  view.rerender(picker(false));
+  agent = 'plan';
+  await act(async () => view.rerender(picker(true)));
+  assert.equal(select.value, 'plan');
 });

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+
+import Database from 'better-sqlite3';
 
 import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
 import { openCodeRuntime, openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
@@ -134,4 +136,48 @@ test('app completion hands the next terminal-origin turn to every viewer at the 
   suffix = true;
   await until(() => late.messages.some(msg => msg.content === 'new prefix + suffix'));
   assert.ok(!primary.messages.some(msg => msg.content === ' + suffix'));
+});
+
+test('a closed OpenCode pane reports the pending selection only at the same native user boundary, including home', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'open-code-closed-selection-'));
+  const cli = path.join(root, 'opencode');
+  const database = path.join(root, 'native.db');
+  const previous = { DATABASE_PATH: process.env.DATABASE_PATH, AH_OPENCODE_CMD: process.env.AH_OPENCODE_CMD };
+  const db = new Database(database);
+  t.after(async () => {
+    closeConnection();
+    db.close();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(root, { force: true, recursive: true });
+  });
+  db.exec(await readFile(new URL('./fixtures/opencode-v2.sql', import.meta.url), 'utf8'));
+  await writeFile(cli, '#!/bin/sh\nprintf "data %s\\nconfig %s\\ndb %s\\n" "$PWD" "$PWD" "$PWD/native.db"\n', { mode: 0o700 });
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'app.db');
+  process.env.AH_OPENCODE_CMD = cli;
+  await initializeDatabase();
+  sessionsDb.createAppSession('closed', 'opencode', root);
+  openCodeDb.claimProfile('closed', database);
+  const desired = { model: 'fixture/new', effort: 'deep', agent: 'plan' };
+  const ensure = t.mock.method(openCodeWindows, 'ensure', async () => { throw Error('A read opened the terminal'); });
+  t.mock.method(openCodeWindows, 'listAppIds', async () => []);
+  openCodeDb.rememberSelection('closed', 'home', null, null, desired);
+  assert.equal((await openCodeTerminal.currentSelection('closed'))?.model, 'fixture/new');
+
+  sessionsDb.assignProviderSessionId('closed', 'ses_alpha');
+  openCodeDb.rememberSelection('closed', 'generation', 'ses_alpha', 'msg_z', desired);
+  const pending = await openCodeTerminal.currentSelection('closed');
+  assert.equal(pending?.model, 'fixture/new');
+  assert.equal(pending?.agent, 'plan');
+  assert.equal(pending?.effort, 'deep');
+
+  db.prepare('INSERT INTO session_message VALUES(?,?,?,?,?,?,?)').run('later', 'ses_alpha', 'user', 8, 102, 102, '{}');
+  assert.equal((await openCodeTerminal.currentSelection('closed'))?.model, 'fixture/demo');
+  openCodeDb.rememberSelection('closed', 'generation', 'another-session', 'later', desired);
+  assert.equal((await openCodeTerminal.currentSelection('closed'))?.model, 'fixture/demo');
+  assert.equal(ensure.mock.callCount(), 0);
 });
