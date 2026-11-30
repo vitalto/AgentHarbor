@@ -359,6 +359,14 @@ test('OpenCode prepares the exact CLI and profile for an interactive terminal lo
   const login = await resolveOpenCodeLogin({ cwd: workspacePath, env: { ...env, OPENCODE_CLI_CONFIG_CONTENT: inlineConfig } });
   assert.ok(login);
   assert.match(login.profileId, /^[0-9a-f]{16}$/);
+  const changedInline = await resolveOpenCodeLogin({ cwd: workspacePath, env: { ...env, OPENCODE_CLI_CONFIG_CONTENT: '{}' } });
+  assert.ok(changedInline);
+  assert.notEqual(changedInline.profileId, login.profileId);
+  const differentPath = await resolveOpenCodeLogin({ cwd: workspacePath, env: {
+    ...env, PATH: env.PATH + path.delimiter + workspacePath, OPENCODE_CLI_CONFIG_CONTENT: inlineConfig,
+  } });
+  assert.ok(differentPath);
+  assert.notEqual(differentPath.profileId, login.profileId);
   assert.ok(!Object.hasOwn(login, 'env'));
   if (process.platform !== 'win32') {
     let launcher = '';

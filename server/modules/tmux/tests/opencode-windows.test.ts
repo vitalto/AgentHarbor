@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { createTmuxService } from '../tmux.service.js';
 import { createOpenCodeWindows } from '../index.js';
+import { withOpenCodeTerminalLaunch } from '../opencode-cli.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -33,6 +34,7 @@ test('terminal binds the submitted native message, retains local edits, and reje
   let mutate: 'draft' | 'tag' | null = null;
   let changeTime = 0;
   let shell = false;
+  let launchDirectory = '';
   t.mock.method(tmux, 'capturePane', async () => ['  ┃', '  ┃  '+draft, '  ┃',
     shell ? '  ┃  Shell' : '  ┃  Build · Test model', '  ╹▀▀▀▀', '  footer']);
   const tmuxOptions = new Map<string, string>();
@@ -42,10 +44,14 @@ test('terminal binds the submitted native message, retains local edits, and reje
     assert.ok(!command.includes('fixture'));
     const launcher = /^exec '\/bin\/sh' '([^']+)'$/.exec(command)?.[1] ?? '';
     assert.ok(launcher);
+    launchDirectory = path.dirname(launcher);
+    const identity = await fs.lstat(launchDirectory);
     assert.equal((await fs.stat(launcher)).mode & 0o777, 0o600);
     const [configContent, directory, environmentValue] = execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' }).split('\0');
     await assert.rejects(fs.stat(launcher), { code: 'ENOENT' });
-    await assert.rejects(fs.stat(path.dirname(launcher)), { code: 'ENOENT' });
+    const remaining = await fs.lstat(launchDirectory);
+    assert.equal(remaining.ino, identity.ino);
+    assert.equal(remaining.mode & 0o777, 0o700);
     assert.equal(environmentValue, privateValue);
     launched = true;
     const inline = JSON.parse(configContent);
@@ -99,6 +105,8 @@ test('terminal binds the submitted native message, retains local edits, and reje
   const windows = createOpenCodeWindows(opts);
   const target = { appId: 'one', cwd: tmp, sessionId: null };
   const [a, b] = await Promise.all([windows.ensure(target), windows.ensure(target)]);
+  assert.ok(launchDirectory);
+  await assert.rejects(fs.lstat(launchDirectory), { code: 'ENOENT' });
   assert.deepEqual(a, b);
   const prompt = 'Привет\n\n\t🙂  ';
   await assert.rejects(windows.send(a, 'bad\u001b[201~'), /control/i);
@@ -123,4 +131,30 @@ test('terminal binds the submitted native message, retains local edits, and reje
   mutate = 'tag';
   await assert.rejects(windows.send(reopened, 'again'), /owner|holder|pane/i);
   assert.deepEqual(keypresses, ['Enter']);
+});
+
+test('OpenCode failed launch cleanup leaves a replaced directory and its unrelated file untouched', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'ah-opencode-cleanup-test-'));
+  const unrelated = path.join(fixture, 'launch');
+  await fs.writeFile(unrelated, 'unrelated');
+  let launcherDir = '';
+  let ownedDir = '';
+  t.after(async () => {
+    if (launcherDir) await fs.unlink(launcherDir).catch(() => undefined);
+    if (ownedDir) await fs.rm(ownedDir, { recursive: true, force: true });
+    await fs.rm(fixture, { recursive: true, force: true });
+  });
+  await assert.rejects(withOpenCodeTerminalLaunch(['/bin/true'], {}, async (command) => {
+    const launcher = /^exec '\/bin\/sh' '([^']+)'$/.exec(command)?.[1] ?? '';
+    assert.ok(launcher);
+    launcherDir = path.dirname(launcher);
+    ownedDir = launcherDir + '-fixture';
+    await fs.rename(launcherDir, ownedDir);
+    await fs.symlink(fixture, launcherDir);
+    throw Error('fixture launch failure');
+  }), { message: 'OpenCode could not launch the terminal.' });
+  assert.equal(await fs.readFile(unrelated, 'utf8'), 'unrelated');
+  assert.equal((await fs.lstat(launcherDir)).isSymbolicLink(), true);
 });

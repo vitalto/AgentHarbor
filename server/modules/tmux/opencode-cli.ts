@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto';
-import { mkdtemp, open, rm, rmdir, stat } from 'node:fs/promises';
+import { createHmac, randomBytes } from 'node:crypto';
+import type { Stats } from 'node:fs';
+import { lstat, mkdtemp, open, rm, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -115,12 +116,24 @@ export function openCodeTerminalEnvironment(profile: OpenCodeProfile): Record<st
 }
 
 const terminalLaunchError = 'OpenCode could not launch the terminal.';
+const loginProfileKey = randomBytes(32);
 
-async function exists(file: string): Promise<boolean> {
-  return stat(file).then(() => true, (error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return false;
+async function launcherPathStat(file: string): Promise<Stats | null> {
+  return lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
     throw error;
   });
+}
+
+async function ownsLauncherDirectory(directory: string, identity: Stats): Promise<boolean> {
+  const current = await launcherPathStat(directory);
+  return Boolean(current?.isDirectory() && current.dev === identity.dev && current.ino === identity.ino);
+}
+
+async function removeLauncher(directory: string, identity: Stats, script?: string) {
+  if (!await ownsLauncherDirectory(directory, identity)) return;
+  if (script) await rm(script, { force: true });
+  if (await ownsLauncherDirectory(directory, identity)) await rmdir(directory);
 }
 
 /** Keeps credentials out of tmux arguments for the managed OpenCode TUI and Shell login. */
@@ -129,6 +142,8 @@ export async function withOpenCodeTerminalLaunch<T>(
 ): Promise<T> {
   let directory: string | undefined;
   let script: string | undefined;
+  let identity: Stats | null = null;
+  let consumed = false;
   try {
     const variables = Object.entries(env);
     if (variables.some(([key, value]) => !/^[a-z_][a-z0-9_]*$/i.test(key) || value.includes('\0'))
@@ -136,7 +151,8 @@ export async function withOpenCodeTerminalLaunch<T>(
     // Native TMPDIR can point to a Windows drive without POSIX mode support.
     const temporaryRoot = process.platform === 'linux' ? '/tmp' : os.tmpdir();
     directory = await mkdtemp(path.resolve(temporaryRoot, 'ah-opencode-launch-'));
-    if (((await stat(directory)).mode & 0o777) !== 0o700) throw new Error(terminalLaunchError);
+    identity = await launcherPathStat(directory);
+    if (!identity?.isDirectory() || (identity.mode & 0o777) !== 0o700) throw new Error(terminalLaunchError);
     script = path.join(directory, 'launch');
     const file = await open(script, 'wx', 0o600);
     try {
@@ -144,7 +160,6 @@ export async function withOpenCodeTerminalLaunch<T>(
       await file.writeFile([
         'set +x', 'set -e',
         '/bin/rm -- ' + quoteForShell(script),
-        '/bin/rmdir -- ' + quoteForShell(directory),
         ...variables.map(([key, value]) => 'export ' + key + '=' + quoteForShell(value)),
         'exec ' + args.map(quoteForShell).join(' '),
         '',
@@ -153,9 +168,13 @@ export async function withOpenCodeTerminalLaunch<T>(
       await file.close();
     }
     const result = await launch('exec ' + quoteForShell('/bin/sh') + ' ' + quoteForShell(script));
-    // The shell unlinks its open script before using the private environment.
+    // The shell unlinks its script before exporting values. Keep the private
+    // directory reserved until the parent finishes cleanup.
     const deadline = Date.now() + 5_000;
-    while (await exists(directory)) {
+    while (!consumed) {
+      if (!await ownsLauncherDirectory(directory, identity)) throw new Error(terminalLaunchError);
+      consumed = await launcherPathStat(script) === null;
+      if (consumed) break;
       if (Date.now() >= deadline) throw new Error(terminalLaunchError);
       await delay(25);
     }
@@ -163,10 +182,10 @@ export async function withOpenCodeTerminalLaunch<T>(
   } catch {
     throw new Error(terminalLaunchError);
   } finally {
-    if (script) await rm(script, { force: true }).catch(() => { throw new Error(terminalLaunchError); });
-    if (directory) await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw new Error(terminalLaunchError);
-    });
+    if (directory && identity) {
+      await removeLauncher(directory, identity, consumed ? undefined : script)
+        .catch(() => { throw new Error(terminalLaunchError); });
+    }
   }
 }
 
@@ -174,13 +193,16 @@ export async function withOpenCodeTerminalLaunch<T>(
 export async function resolveOpenCodeLogin(options?: Parameters<typeof resolveOpenCodeProfile>[0]) {
   const profile = await resolveOpenCodeProfile(options);
   if (!profile) return null;
-  const profileId = createHash('sha256')
-    .update(JSON.stringify([options?.cwd, profile.executable, profile.paths, profile.windowsInterop]))
+  const env = openCodeTerminalEnvironment(profile);
+  // Reuse a login pane only for the same effective launch. Key the fingerprint
+  // within this server process because the inputs can contain credentials.
+  const profileId = createHmac('sha256', loginProfileKey)
+    .update(JSON.stringify([options?.cwd, profile.executable, profile.paths, profile.windowsInterop, Object.entries(env).sort()]))
     .digest('hex').slice(0, 16);
   return {
     profileId,
     launch: <T>(openTerminal: (command: string) => Promise<T>) => withOpenCodeTerminalLaunch(
-      [profile.executable, '--standalone', 'auth', 'login'], openCodeTerminalEnvironment(profile), openTerminal,
+      [profile.executable, '--standalone', 'auth', 'login'], env, openTerminal,
     ),
   };
 }
