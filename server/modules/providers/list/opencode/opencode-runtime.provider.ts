@@ -253,8 +253,8 @@ export const openCodeTerminal = {
     const candidates = snapshot.events.filter(event => event.type === 'session.inbox.enqueued');
     if (snapshot.gap || candidates.length !== 1) return null;
     const receipt = snapshot.receipt;
-    if (!receipt || candidates[0].seq !== receipt.seq || receipt.seq <= (pending.before_cursor ?? 0) || receipt.digest !== pending.digest ||
-        snapshot.lastUser?.id !== receipt.id || snapshot.lastUser.digest !== pending.digest || receipt.sessionID !== holder.sessionId) return null;
+    if (!receipt || candidates[0].seq !== receipt.seq || receipt.seq <= (pending.before_cursor ?? 0) || receipt.digest !== pending.receipt_digest ||
+        snapshot.lastUser?.id !== receipt.id || snapshot.lastUser.digest !== pending.receipt_digest || receipt.sessionID !== holder.sessionId) return null;
     await bind(holder, receipt.sessionID);
     openCodeDb.accept(id, clientId, receipt.id);
     return receipt.id;
@@ -274,8 +274,8 @@ export const openCodeRuntime: IProviderRuntime = {
       const holder: Holder = typeof options.preparedOpenCodeWindow === 'function'
         ? options.preparedOpenCodeWindow() : await openCodeTerminal.ensure(id);
       const initial = await openCodeWindows.observe(holder);
-      const receipt = await openCodeWindows.send(holder, command, (beforeCursor) => {
-        if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor);
+      const receipt = await openCodeWindows.send(holder, command, (beforeCursor, receiptDigest) => {
+        if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor, receiptDigest);
       });
       const stream = state(holder.generation, receipt.receiptCursor);
       await bind(holder, receipt.sessionId);

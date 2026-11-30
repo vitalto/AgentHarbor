@@ -306,6 +306,6 @@ CREATE TABLE IF NOT EXISTS opencode_app_profiles (
 CREATE TABLE IF NOT EXISTS opencode_inputs (
   app_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
   client_id TEXT NOT NULL, digest TEXT NOT NULL, generation TEXT, before_cursor INTEGER,
-  native_message_id TEXT, PRIMARY KEY (app_id, client_id), UNIQUE(app_id, native_message_id)
+  receipt_digest TEXT, attachment_message TEXT, native_message_id TEXT, PRIMARY KEY (app_id, client_id), UNIQUE(app_id, native_message_id)
 );
 `;

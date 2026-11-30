@@ -552,6 +552,11 @@ export const runMigrations = (db: Database) => {
       ON provider_models(provider, sort_order, id)
     `);
     addProviderModelEffortColumns(db);
+    if (tableExists(db, 'opencode_inputs')) {
+      const columns = (db.prepare('PRAGMA table_info(opencode_inputs)').all() as TableInfoRow[]).map(row => row.name);
+      addColumnToTableIfNotExists(db, 'opencode_inputs', columns, 'receipt_digest', 'TEXT');
+      addColumnToTableIfNotExists(db, 'opencode_inputs', columns, 'attachment_message', 'TEXT');
+    }
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);

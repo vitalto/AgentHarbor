@@ -4,6 +4,10 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
+function messageDigest(message) {
+  const sources = message.files?.map(file => file?.source?.uri ?? null) ?? [];
+  return digest(sources.length ? '\0' + JSON.stringify([message.text, sources]) : message.text);
+}
 const eventTypes = [
   'session.created', 'session.inbox.enqueued', 'session.execution.started', 'session.execution.succeeded',
   'session.execution.failed', 'session.execution.interrupted', 'session.step.started', 'session.step.ended',
@@ -55,7 +59,7 @@ export default {
       let payload = data;
       if (type === 'session.inbox.enqueued') {
         if (data.item?.type !== 'user' || typeof data.item.payload?.text !== 'string') return;
-        receipt = { seq: cursor + 1, id: data.inboxID, sessionID, digest: digest(data.item.payload.text) };
+        receipt = { seq: cursor + 1, id: data.inboxID, sessionID, digest: messageDigest(data.item.payload) };
         payload = receipt;
       }
       let bytes = Buffer.byteLength(JSON.stringify(payload));
@@ -95,7 +99,7 @@ export default {
       const user = scoped && sessionID && session.message.list(sessionID).findLast((m) => m.type === 'user');
       if (user?.id !== acceptedId) {
         acceptedId = user?.id;
-        lastUser = typeof user?.text === 'string' ? { id: user.id, digest: digest(user.text) } : null;
+        lastUser = typeof user?.text === 'string' ? { id: user.id, digest: messageDigest(user) } : null;
       }
       const waiting = scoped && sessionID && (session.form.list(sessionID)?.length || session.permission.list(sessionID)?.length);
       const status = !scoped ? null : sessionID ? session.status(sessionID) : route.type === 'home' ? 'idle' : null;

@@ -16,7 +16,7 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
     process.env.AH_OPENCODE_OBSERVER_DIR = dir;
     const handlers = new Map<string, (event: { data: object }) => void>();
     const route: { type: string; sessionID?: string } = { type: 'home' };
-    const user = { id: 'msg_1', type: 'user', text: 'private fixture 🦔' };
+    const user = { id: 'msg_1', type: 'user', text: 'private fixture 🦔', files: [{ source: { type: 'uri', uri: 'file:///test.png' }, data: 'private-base64' }] };
     const context = {
       renderer: { currentFocusedRenderable: { id: 'textarea-12', plainText: user.text, y: 10, height: 2 } },
       location: { directory: dir }, ui: { router: { current: () => route }, model: { current: () => null } },
@@ -34,7 +34,7 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
     assert.equal(plugin.setup(context), undefined, 'an inherited configuration cannot replace this writer');
     const emit = (type: string, data: object) => handlers.get(type)!({ data });
     emit('session.created', { sessionID: 'ses_1' });
-    emit('session.inbox.enqueued', { sessionID: 'ses_1', inboxID: user.id, item: { type: 'user', payload: { text: user.text } } });
+    emit('session.inbox.enqueued', { sessionID: 'ses_1', inboxID: user.id, item: { type: 'user', payload: { text: user.text, files: user.files } } });
     route.type = 'session';
     route.sessionID = 'ses_1';
     emit('session.text.delta', { sessionID: 'foreign', delta: 'foreign text' });
@@ -53,7 +53,8 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
     assert.equal(state.firstSession, 'ses_1');
     assert.equal(state.receipt.id, user.id);
     assert.equal(state.lastUser.digest, state.receipt.digest);
-    assert.equal(state.draft, state.receipt.digest);
+    assert.notEqual(state.draft, state.receipt.digest, 'a file receipt cannot match a manually typed marker');
+    assert.ok(!JSON.stringify(state).includes('private-base64'));
     assert.ok(!JSON.stringify(state).includes(user.text));
     const log = await fs.readFile(path.join(dir, 'events.json'), 'utf8');
     assert.ok(Buffer.byteLength(log) < 256 * 1024);

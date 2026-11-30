@@ -30,15 +30,15 @@ export const openCodeDb = {
     })();
   },
   input(appId: string, id: string) {
-    return getConnection().prepare('SELECT digest,generation,before_cursor,native_message_id FROM opencode_inputs WHERE app_id=? AND client_id=?')
-      .get(appId, id) as { digest: string; generation: string | null; before_cursor: number | null; native_message_id: string | null } | undefined;
+    return getConnection().prepare('SELECT digest,coalesce(receipt_digest,digest) AS receipt_digest,generation,before_cursor,native_message_id FROM opencode_inputs WHERE app_id=? AND client_id=?')
+      .get(appId, id) as { digest: string; receipt_digest: string; generation: string | null; before_cursor: number | null; native_message_id: string | null } | undefined;
   },
   admit(appId: string, id: string, digest: string) {
     return getConnection().prepare('INSERT OR IGNORE INTO opencode_inputs(app_id,client_id, digest) VALUES(?,?,?)').run(appId, id, digest).changes > 0;
   },
-  startInput(appId: string, id: string, generation: string, beforeCursor: number) {
-    getConnection().prepare('UPDATE opencode_inputs SET generation=?,before_cursor=? WHERE app_id=? AND client_id=?')
-      .run(generation, beforeCursor, appId, id);
+  startInput(appId: string, id: string, generation: string, beforeCursor: number, receiptDigest: string, attachmentMessage?: string) {
+    getConnection().prepare('UPDATE opencode_inputs SET generation=?,before_cursor=?,receipt_digest=?,attachment_message=? WHERE app_id=? AND client_id=?')
+      .run(generation, beforeCursor, receiptDigest, attachmentMessage ?? null, appId, id);
   },
   accept(appId: string, id: string, nativeId: string) {
     getConnection().prepare('UPDATE opencode_inputs SET native_message_id=? WHERE app_id=? AND client_id=?').run(nativeId, appId, id);

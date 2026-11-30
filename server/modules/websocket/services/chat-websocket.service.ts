@@ -338,7 +338,13 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
   const id = typeof data.clientMessageId === 'string' ? data.clientMessageId : null;
   const key = JSON.stringify([sessionId, id]);
   const content = typeof data.content === 'string' ? data.content : '';
-  const digest = openCodeInputDigest(content);
+  const options = data.options ?? {};
+  const attachments = readVerifiedAttachments(options).all;
+  const selection = [options.model, options.effort, options.permissionMode].map(value =>
+    typeof value === 'string' && value.trim() && value !== 'default' ? value : null);
+  // Preserve the digest of legacy text-only receipts. A NUL cannot occur in a valid composer prompt.
+  const digest = openCodeInputDigest(attachments.length || selection.some(Boolean)
+    ? '\0' + JSON.stringify([content.replace(/\r\n?/g, '\n'), attachments, selection]) : content);
   const reject = (error: string) => {
     if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId);
     return { code: 'INPUT_NOT_SUBMITTED', error };

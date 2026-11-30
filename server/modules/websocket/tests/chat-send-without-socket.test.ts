@@ -132,6 +132,24 @@ test('HTTP retries resolve the existing native input receipt without submitting 
   });
 });
 
+test('OpenCode retries distinguish selected attachments and native model options from a text-only receipt', async () => {
+  await withSession({ busy: false }, async (recorded, dependencies) => {
+    const sessionId = 'native-options';
+    const clientMessageId = 'single-receipt';
+    const content = 'same';
+    sessionsDb.createAppSession(sessionId, 'opencode', '/fixture');
+    openCodeDb.admit(sessionId, clientMessageId, openCodeInputDigest(content));
+    openCodeDb.accept(sessionId, clientMessageId, 'native-user');
+    for (const options of [{ attachments: [{ path: 'image.png' }] }, { model: 'loop/mock' }, { effort: 'high' }, { permissionMode: 'plan' }]) {
+      const result = await sendWithoutSocket(1, { sessionId, content, clientMessageId, options }, dependencies);
+      assert.equal('code' in result && result.code, 'INPUT_NOT_SUBMITTED');
+    }
+    openCodeDb.startInput(sessionId, clientMessageId, 'generation', 5, 'native-digest');
+    assert.equal(openCodeDb.input(sessionId, clientMessageId)?.receipt_digest, 'native-digest');
+    assert.deepEqual(recorded.runs, []);
+  });
+});
+
 test('OpenCode socketless admission waits for a verified native receipt and preserves FIFO across retries', async t => {
   await withSession({ busy: false }, async (_recorded, dependencies) => {
     const id = 'native-fifo';

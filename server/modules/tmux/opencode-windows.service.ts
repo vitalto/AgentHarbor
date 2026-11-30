@@ -273,7 +273,7 @@ export function createOpenCodeWindows(options: {
     if (!onRoute(h, s) || (epoch !== undefined && epoch !== s.routeEpoch)) throw Error('OpenCode terminal switched sessions.');
     if (s.activity !== 'idle' || s.draft !== expected) throw Error('OpenCode composer is busy or its draft changed.');
   }
-  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number) => void) {
+  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number, receiptDigest: string) => void) {
     const text = input.replace(/\r\n?/g, '\n');
     if (!text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
     return exclusive(h, async () => {
@@ -296,7 +296,7 @@ export function createOpenCodeWindows(options: {
       ready(h, beforeEnter, expected, start.routeEpoch);
       await composerFooter(h, beforeEnter);
       await assertOwned(h);
-      beforeSubmit?.(beforeEnter.cursor);
+      beforeSubmit?.(beforeEnter.cursor, expected);
       await tmux.sendKeys(h.pane.paneId, ['Enter']);
       const timeout = Date.now() + 8000;
       do {
