@@ -44,6 +44,7 @@ type UseChatRealtimeHandlersArgs = {
   onSessionBackground?: MarkSessionBackground;
   getSessionActivity?: GetSessionActivity;
   onWebSocketReconnect?: () => void;
+  onInputRefused?: (sessionId: string) => void;
   requestLatestMessages: (sessionId: string, allowNetwork?: boolean) => Promise<void>;
   sessionStore: SessionStore;
   /** Live TUI frames (menus, screen tail) of the session's Claude window. */
@@ -81,6 +82,7 @@ export function useChatRealtimeHandlers({
   onSessionBackground,
   getSessionActivity,
   onWebSocketReconnect,
+  onInputRefused,
   requestLatestMessages,
   sessionStore,
   onTuiEvent,
@@ -197,7 +199,11 @@ export function useChatRealtimeHandlers({
             // A refused stop request is not about the run: the task had
             // already settled, and idling here would drop a response in
             // flight on that session.
-            if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED' && msg.code !== 'TUI_NOT_AVAILABLE' && msg.code !== 'INPUT_NOT_SUBMITTED') {
+            if (msg.code === 'INPUT_NOT_SUBMITTED') {
+              // A manual draft can reject input before a run exists. Another
+              // native turn may still be active, so re-check the real state.
+              onInputRefused?.(sid);
+            } else if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED' && msg.code !== 'TUI_NOT_AVAILABLE') {
               onSessionIdle?.(sid);
             }
             sessionStore.appendRealtime(sid, {
@@ -498,6 +504,7 @@ export function useChatRealtimeHandlers({
     onSessionBackground,
     getSessionActivity,
     onWebSocketReconnect,
+    onInputRefused,
     requestLatestMessages,
     sessionStore,
     onTuiEvent,

@@ -22,6 +22,7 @@ const renderHandlers = () => {
   const syncs: string[] = [];
   const activityBySession = new Map<string, SessionActivity>();
   const idled: string[] = [];
+  const activityChecks: string[] = [];
 
   renderHook(() => useChatRealtimeHandlers({
     isActive: true,
@@ -47,6 +48,7 @@ const renderHandlers = () => {
         startedAt: 0,
       });
     },
+    onInputRefused: (sessionId: string) => { activityChecks.push(sessionId); },
     onSessionIdle: (sessionId) => { if (sessionId) idled.push(sessionId); },
     requestLatestMessages: async (sessionId) => { syncs.push(sessionId); },
     sessionStore: {
@@ -64,7 +66,7 @@ const renderHandlers = () => {
   const markBackgroundOnly = (sessionId: string) => {
     activityBySession.set(sessionId, { statusText: null, canInterrupt: false, startedAt: 0, background: true });
   };
-  return { dispatch, syncs, markResponseInFlight, markBackgroundOnly, activityBySession, idled };
+  return { dispatch, syncs, markResponseInFlight, markBackgroundOnly, activityBySession, idled, activityChecks };
 };
 
 test('a registry-only idle acknowledgement preserves a running terminal turn after switching conversations', () => {
@@ -75,6 +77,17 @@ test('a registry-only idle acknowledgement preserves a running terminal turn aft
   assert.deepEqual(idled, []);
   activityBySession.delete('viewed-session');
   dispatch(ack);
+  assert.deepEqual(idled, ['viewed-session']);
+});
+
+test('a refused native send rechecks whether the session is idle', () => {
+  const { dispatch, markResponseInFlight, activityChecks, idled } = renderHandlers();
+  markResponseInFlight('viewed-session');
+  dispatch({ kind: 'protocol_error', code: 'INPUT_NOT_SUBMITTED', error: 'Manual draft', sessionId: 'viewed-session' });
+  assert.deepEqual(activityChecks, ['viewed-session']);
+  assert.deepEqual(idled, [], 'wait for the actual session status before clearing a turn');
+
+  dispatch({ kind: 'chat_subscribed', sessionId: 'viewed-session', activity: 'idle', isProcessing: false });
   assert.deepEqual(idled, ['viewed-session']);
 });
 

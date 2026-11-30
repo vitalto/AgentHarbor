@@ -296,22 +296,21 @@ function ChatInterface({
     resolvePermissionModeForProvider,
   });
 
-  // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
-  // while Chat is hidden), then re-subscribe — the
-  // `chat_subscribed` ack restores or clears the activity indicator, replays
-  // missed live events, and re-attaches a still-running stream to this socket.
+  const requestChatActivity = useCallback((sessionId: string) => {
+    statusCheckSentAtRef.current.set(sessionId, Date.now());
+    sendMessage({
+      type: 'chat.subscribe',
+      sessions: [{ sessionId, lastSeq: lastSeqRef.current.get(sessionId) ?? 0 }],
+    });
+  }, [sendMessage]);
+
+  // On reconnect, sync the persisted tail and re-subscribe for native
+  // activity and live events that arrived while this socket was offline.
   const handleWebSocketReconnect = useCallback(async () => {
     if (!selectedProject || !selectedSession) return;
     await requestLatestMessages(selectedSession.id, isActive);
-    statusCheckSentAtRef.current.set(selectedSession.id, Date.now());
-    sendMessage({
-      type: 'chat.subscribe',
-      sessions: [{
-        sessionId: selectedSession.id,
-        lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
-      }],
-    });
-  }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage]);
+    requestChatActivity(selectedSession.id);
+  }, [isActive, requestLatestMessages, selectedProject, selectedSession, requestChatActivity]);
 
   useReportViewedChat({ sendMessage, viewedSessionId, isActive, isConnected });
   const viewedTui = getTuiState(viewedSessionId);
@@ -356,6 +355,7 @@ function ChatInterface({
     onSessionBackground,
     getSessionActivity,
     onWebSocketReconnect: handleWebSocketReconnect,
+    onInputRefused: requestChatActivity,
     requestLatestMessages,
     sessionStore,
     onTuiEvent: handleTuiEvent,
