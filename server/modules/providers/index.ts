@@ -19,3 +19,4 @@ export { initializeSessionsWatcher } from './services/sessions-watcher.service.j
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 
 export { startBackgroundCommandReminders } from './services/background-command-reminder.service.js';
+export { createOpenCodeSessionStore } from './list/opencode/opencode-session-store.js';

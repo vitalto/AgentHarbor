@@ -131,6 +131,8 @@ async function submit(pane, prompt) {
   // OpenCode resolves a bracketed paste asynchronously before handling Enter.
   const firstLine = prompt.split('\n', 1)[0];
   await waitFor('composer shows pasted ' + firstLine, () => capture(pane).includes(firstLine));
+  // A resumed native Linux composer has rendered the draft before it can handle Enter.
+  await delay(250);
   keys(pane, 'Enter');
 }
 

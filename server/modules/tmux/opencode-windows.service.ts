@@ -1,0 +1,345 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { parse, type ParseError } from 'jsonc-parser';
+
+import { findApplicationRoot } from '@/shared/index.js';
+
+import { readAgentConfig } from './agent-config.js';
+import { quoteForShell } from './agent-launch.js';
+import { resolveOpenCodeProfile, type OpenCodeProfile } from './opencode-cli.js';
+import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
+
+type Target = { appId: string; cwd: string; sessionId: string | null };
+type Holder = Target & {
+  pane: AgentPane; generation: string; nativeCwd: string; windows: boolean; initialSessionId: string | null;
+};
+type Event = { seq: number; type: string; sessionID: string; data: Record<string, unknown> };
+type Snapshot = {
+  generation: string; paneId: string; pid: number; at: number; cwd: string; challenge: string;
+  route: string; routeEpoch: number; sessionID: string | null; firstSession: string | null;
+  editor: { y: number; height: number } | null; draft: string | null; activity: 'active' | 'idle' | 'waiting' | 'unknown';
+  lastUser: { id: string; digest: string } | null;
+  receipt: { seq: number; id: string; sessionID: string; digest: string } | null;
+  turn: number | null; cursor: number; model: { providerID: string; modelID: string; variant: string | null } | null;
+};
+const tag = '@agentharbor-opencode';
+const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+const emptyDraft = digest('');
+const sleep = () => delay(35);
+const appRoot = findApplicationRoot(fileURLToPath(new URL('.', import.meta.url)));
+
+function samePath(a: string, b: string, windows: boolean) {
+  return windows ? path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase()
+    : path.resolve(a) === path.resolve(b);
+}
+
+function jsonConfig(text: string) {
+  const errors: ParseError[] = [];
+  const config = parse(text, errors, { allowTrailingComma: true });
+  if (errors.length || !config || Array.isArray(config) || typeof config !== 'object') throw Error('Invalid OpenCode CLI configuration.');
+  return config as Record<string, unknown>;
+}
+
+async function launchEnv(profile: OpenCodeProfile, dir: string, sessionId: string | null) {
+  const configDir = profile.toLocalPath(profile.paths.config);
+  const disk = await fs.readFile(path.join(configDir, 'cli.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '{}';
+    throw error;
+  });
+  const inline = jsonConfig(profile.env.OPENCODE_CLI_CONFIG_CONTENT || '{}');
+  const diskConfig = jsonConfig(disk);
+  const plugins = inline.plugins ?? diskConfig.plugins ?? [];
+  if (!Array.isArray(plugins)) throw Error('Invalid OpenCode CLI plugin list.');
+  const windows = profile.windowsInterop || process.platform === 'win32';
+  const observer = pathToFileURL(profile.toNativePath(path.join(appRoot, 'bin', 'agentharbor-opencode-tui-observer')), { windows }).href + '/';
+  const env: Record<string, string> = {};
+  for (const [k,v] of Object.entries(profile.env)) {
+    if (v !== undefined && (/^(?:OPENCODE_|XDG_)/.test(k) || ['PATH', 'TMP', 'TEMP', 'TMPDIR', 'WSLENV'].includes(k))) env[k] = v;
+  }
+  env.TERM = 'xterm-256color';
+  env.AH_OPENCODE_OBSERVER_DIR = dir;
+  env.AH_OPENCODE_SESSION_ID = sessionId ?? '';
+  env.OPENCODE_CLI_CONFIG_CONTENT = JSON.stringify({ ...inline, plugins: [...plugins.filter(p => p !== observer), observer],
+    prompt: { ...Object(diskConfig.prompt), ...Object(inline.prompt), paste: 'full' } });
+  if (profile.windowsInterop) {
+    const keys = ['AH_OPENCODE_OBSERVER_DIR', 'AH_OPENCODE_SESSION_ID', 'OPENCODE_CLI_CONFIG_CONTENT', 'TMUX_PANE', 'TERM'];
+    env.WSLENV = [...(env.WSLENV ?? '').split(':').filter(e => e && !keys.includes(e.split('/')[0])), ...keys.map(
+      k => k === 'AH_OPENCODE_OBSERVER_DIR' && dir.startsWith('/') && !dir.startsWith('//') ? k + '/p' : k,
+    )].join(':');
+  }
+  return env;
+}
+
+async function readSnapshotFile<T>(filename: string, limit: number): Promise<T> {
+  const file = await fs.open(filename, 'r');
+  try {
+    const { size } = await file.stat();
+    if (size > limit) throw Error('OpenCode observer data exceeds its bound.');
+    const buffer = Buffer.alloc(size);
+    const { bytesRead } = await file.read(buffer, 0, size, 0);
+    if (bytesRead !== size) throw Error('Incomplete OpenCode observer data.');
+    return JSON.parse(buffer.toString('utf8'));
+  } finally {
+    await file.close();
+  }
+}
+
+function meta(h: Holder) {
+  return { appId: h.appId, cwd: h.cwd, generation: h.generation, nativeCwd: h.nativeCwd, windows: h.windows,
+    initialSessionId: h.initialSessionId, paneId: h.pane.paneId, panePid: h.pane.panePid };
+}
+
+function onRoute(h: Holder, s: Snapshot) {
+  if (h.sessionId) return s.route === 'session' && s.sessionID === h.sessionId && (h.initialSessionId ?? s.firstSession) === h.sessionId;
+  return s.route === 'home' && s.sessionID === null && s.firstSession === null;
+}
+
+/** Providers, chat and Terminal share these tmux operations. An isolated instance can rediscover existing tagged panes. */
+export function createOpenCodeWindows(options: {
+  tmux?: TmuxService; stateDir?: string; resolveProfile?: typeof resolveOpenCodeProfile;
+} = {}) {
+  const tmux = options.tmux ?? tmuxService;
+  const stateRoot = () => path.resolve(options.stateDir ?? readAgentConfig().stateDir, 'opencode-tui');
+  const resolveProfile = options.resolveProfile ?? resolveOpenCodeProfile;
+  const opening = new Map<string, Promise<Holder>>();
+  const controlling = new Set<string>();
+  const dir = (h: Holder) => {
+    if (!uuid.test(h.generation)) throw Error('Invalid OpenCode pane generation.');
+    return path.join(stateRoot(), h.generation);
+  };
+  async function snapshot(h: Holder): Promise<Snapshot | null> {
+    try {
+      const s = await readSnapshotFile<Snapshot>(path.join(dir(h), 'snapshot.json'), 16 * 1024);
+      return s.generation === h.generation && s.paneId === h.pane.paneId && Number.isSafeInteger(s.pid) && s.pid > 0
+        && Math.abs(Date.now() - s.at) < 7000 && samePath(s.cwd, h.nativeCwd, h.windows) ? s : null;
+    } catch { return null; }
+  }
+  async function assertOwned(h: Holder) {
+    const pane = (await tmux.listPanes()).find(p => p.paneId === h.pane.paneId && p.windowId === h.pane.windowId
+      && p.panePid === h.pane.panePid && !p.dead);
+    if (!pane || await tmux.readWindowOption(pane.windowId, tag) !== JSON.stringify(meta(h))) throw Error('OpenCode pane ownership changed.');
+  }
+  async function fresh(h: Holder) {
+    await assertOwned(h);
+    // A new sample after this request distinguishes a live editor from a stale but recent snapshot.
+    const nonce = randomUUID();
+    await fs.writeFile(path.join(dir(h), 'request'), nonce);
+    const end = Date.now() + 2500;
+    do {
+      const s = await snapshot(h);
+      if (s?.challenge === nonce) {
+        await assertOwned(h);
+        return s;
+      }
+      await sleep();
+    } while (Date.now() < end);
+    throw Error('OpenCode observer is unavailable.');
+  }
+  async function locate(target: Target): Promise<Holder | null> {
+    let found: Holder | null = null;
+    for (const pane of await tmux.listPanes()) {
+      const raw = await tmux.readWindowOption(pane.windowId, tag);
+      if (!raw) continue;
+      let m;
+      try { m = JSON.parse(raw); } catch { continue; }
+      if (!m || typeof m !== 'object') continue;
+      if (m.appId !== target.appId || m.paneId !== pane.paneId) continue;
+      const h: Holder = { ...target, pane, nativeCwd: m.nativeCwd, windows: m.windows, initialSessionId: m.initialSessionId, generation: m.generation };
+      if (pane.dead || raw !== JSON.stringify(meta(h)) || !samePath(pane.cwd, target.cwd, false)) throw Error('OpenCode pane ownership changed.');
+      if (found) throw Error('Ambiguous OpenCode pane ownership.');
+      found = h;
+    }
+    return found;
+  }
+  async function find(target: Target) {
+    const h = await locate({ ...target, cwd: await fs.realpath(target.cwd) });
+    if (!h) return null;
+    const s = await snapshot(h);
+    if (!s) throw Error('OpenCode observer is unavailable.');
+    if (!h.sessionId && !h.initialSessionId && s.firstSession && s.receipt?.sessionID === s.firstSession && s.lastUser && s.sessionID === s.firstSession) h.sessionId = s.firstSession;
+    if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
+    return h;
+  }
+  async function removeFiles(location: string) {
+    for (const name of ['request', 'owner', 'snapshot.json', 'snapshot.json.tmp', 'events.json', 'events.json.tmp']) {
+      await fs.rm(path.join(location, name), { force: true });
+    }
+    await fs.rmdir(location).catch(() => {});
+  }
+  async function open(target: Target): Promise<Holder> {
+    const existing = await find(target);
+    if (existing) return existing;
+    const cwd = await fs.realpath(target.cwd);
+    const profile = await resolveProfile({ cwd });
+    if (!profile) throw Error('OpenCode CLI profile unavailable.');
+    const windows = profile.windowsInterop || process.platform === 'win32';
+    const nativeCwd = profile.toNativePath(cwd);
+    if (target.sessionId) {
+      // --session also creates absent IDs. Verify an existing exact, unarchived session in this project first.
+      const { createOpenCodeSessionStore } = await import('@/modules/providers/index.js');
+      const stored = await createOpenCodeSessionStore(profile).readSession(target.sessionId);
+      if (!stored.ok || !stored.value || stored.value.timeArchived || !samePath(stored.value.directory, nativeCwd, windows)) {
+        throw Error('OpenCode session unavailable in this project.');
+      }
+    }
+    const generation = randomUUID();
+    const location = path.join(stateRoot(), generation);
+    await fs.mkdir(stateRoot(), { recursive: true, mode: 0o700 });
+    await fs.mkdir(location, { mode: 0o700 });
+    let h: Holder | undefined;
+    try {
+      await fs.writeFile(path.join(location, 'request'), '', { mode: 0o600 });
+      const args = [profile.executable, '--standalone', ...(target.sessionId ? ['--session', target.sessionId] : [])];
+      const pane = await tmux.newWindow({ cwd, name: 'opencode-' + target.appId, command: 'exec ' + args.map(quoteForShell).join(' '), env: await launchEnv(profile, location, target.sessionId) });
+      h = { ...target, cwd, pane, generation, windows, nativeCwd, initialSessionId: target.sessionId };
+      await tmux.setWindowOption(pane.windowId, tag, JSON.stringify(meta(h)));
+      const end = Date.now() + 15_000;
+      do {
+        const s = await snapshot(h);
+        if (s && onRoute(h, s) && (s.draft !== null && await composerFooter(h, s).then(() => true, () => false)
+          || target.sessionId && (s.activity === 'active' || s.activity === 'waiting'))) {
+          await assertOwned(h);
+          return h;
+        }
+        await delay(60);
+      } while (Date.now() < end);
+      throw Error('OpenCode did not open the requested project and session.');
+    } catch (error) {
+      if (h) {
+        const launched = h;
+        const pane = (await tmux.listPanes()).find(p => p.windowId === launched.pane.windowId && p.paneId === launched.pane.paneId && p.panePid === launched.pane.panePid);
+        if (pane) await tmux.killPane(pane.paneId);
+      }
+      await removeFiles(location);
+      throw error;
+    }
+  }
+  function ensure(target: Target) {
+    const pending = opening.get(target.appId);
+    if (pending) return pending.then(h => {
+      if (!samePath(h.cwd, target.cwd, false) || (target.sessionId && h.sessionId !== target.sessionId)) throw Error('Conflicting OpenCode session launch.');
+      return h;
+    });
+    const start = open(target).finally(() => opening.delete(target.appId));
+    opening.set(target.appId, start);
+    return start;
+  }
+  async function exclusive<T>(h: Holder, work: () => Promise<T>) {
+    if (controlling.has(h.generation)) throw Error('OpenCode terminal input already in progress.');
+    controlling.add(h.generation);
+    try { return await work(); } finally { controlling.delete(h.generation); }
+  }
+  async function composerFooter(h: Holder, s: Snapshot) {
+    // The renderer focuses the same textarea in Shell mode. Match its physical rows to the
+    // chat agent/model line before delivering anything into the native terminal.
+    const rows = await tmux.capturePane(h.pane.paneId);
+    if (!s.editor || !Number.isSafeInteger(s.editor.y) || !Number.isSafeInteger(s.editor.height)) throw Error('OpenCode composer is not focused.');
+    const modelRow = s.editor.y + s.editor.height + 1;
+    if (!/^\s*┃\s+\S.* · .+/.test(rows[modelRow] ?? '') || !/^\s*╹▀/.test(rows[modelRow + 1] ?? '')) throw Error('OpenCode chat composer is not visible.');
+    return rows[modelRow + 2] ?? '';
+  }
+  function ready(h: Holder, s: Snapshot, expected: string, epoch?: number) {
+    if (!onRoute(h, s) || (epoch !== undefined && epoch !== s.routeEpoch)) throw Error('OpenCode terminal switched sessions.');
+    if (s.activity !== 'idle' || s.draft !== expected) throw Error('OpenCode composer is busy or its draft changed.');
+  }
+  async function send(h: Holder, input: string) {
+    const text = input.replace(/\r\n?/g, '\n');
+    if (!text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
+    return exclusive(h, async () => {
+      const start = await fresh(h);
+      ready(h, start, emptyDraft);
+      await composerFooter(h, start);
+      const expected = digest(text);
+      await assertOwned(h);
+      await tmux.pasteText(h.pane.paneId, text);
+      const end = Date.now() + 2500;
+      let draft = await fresh(h);
+      while (draft.draft === emptyDraft && Date.now() < end) {
+        ready(h, draft, emptyDraft, start.routeEpoch);
+        draft = await fresh(h);
+      }
+      ready(h, draft, expected, start.routeEpoch);
+      // Native v2 Linux can show the complete resumed draft before its input handler accepts Enter.
+      await delay(250);
+      const beforeEnter = await fresh(h);
+      ready(h, beforeEnter, expected, start.routeEpoch);
+      await composerFooter(h, beforeEnter);
+      await assertOwned(h);
+      await tmux.sendKeys(h.pane.paneId, ['Enter']);
+      const timeout = Date.now() + 8000;
+      do {
+        const s = await snapshot(h);
+        if (s) {
+          const receipt = s.receipt;
+          const destination = h.sessionId ?? s.firstSession;
+          if (s.sessionID && ((destination && s.sessionID !== destination) || s.routeEpoch !== start.routeEpoch + (h.sessionId ? 0 : 1))) throw Error('OpenCode terminal switched sessions.');
+          if (s.route === 'session' && destination && s.sessionID === destination && receipt && receipt.seq > beforeEnter.cursor
+            && receipt.sessionID === destination && receipt.digest === expected && s.lastUser?.id === receipt.id && s.lastUser.digest === expected) {
+            await assertOwned(h);
+            h.sessionId = destination;
+            return { sessionId: destination, messageId: receipt.id };
+          }
+        }
+        await sleep();
+      } while (Date.now() < timeout);
+      throw Error('OpenCode submission has no confirmed native receipt.');
+    });
+  }
+  async function observe(h: Holder, after = 0) {
+    await assertOwned(h);
+    const s = await snapshot(h);
+    if (!s || !onRoute(h, s)) throw Error('OpenCode observer unavailable or terminal switched sessions.');
+    let events: Event[] = [];
+    if (s.cursor > after) {
+      const log = await readSnapshotFile<{ generation: string; events: Event[] }>(path.join(dir(h), 'events.json'), 256 * 1024);
+      if (log.generation !== h.generation || !Array.isArray(log.events)) throw Error('OpenCode event log unavailable.');
+      events = log.events;
+    }
+    return { ...s, gap: s.cursor > after && (!events.length || events[0].seq > after + 1),
+      events: events.filter(e => e.seq > after && e.seq <= s.cursor && e.sessionID === s.sessionID) };
+  }
+  async function abort(h: Holder) {
+    return exclusive(h, async () => {
+      const start = await fresh(h);
+      const active = (s: Snapshot) => {
+        if (!h.sessionId || !onRoute(h, s) || s.routeEpoch !== start.routeEpoch || s.activity !== 'active' || s.draft !== emptyDraft
+          || s.turn !== start.turn || s.lastUser?.id !== start.lastUser?.id) throw Error('OpenCode turn is not active on the expected route.');
+      };
+      active(start);
+      const armed = async (state: Snapshot) => /^\s*[^a-z\d/\\]*esc again to interrupt(?:\s|$)/iu.test(await composerFooter(h, state));
+      if (!/^\s*[^a-z\d/\\]*esc interrupt(?:\s|$)/iu.test(await composerFooter(h, start))) throw Error('OpenCode did not offer a keyboard interrupt.');
+      await assertOwned(h);
+      await tmux.sendKeys(h.pane.paneId, ['Escape']);
+      const timeout = Date.now() + 1500;
+      while (!await armed(start) && Date.now() < timeout) await sleep();
+      const confirmation = await fresh(h);
+      active(confirmation);
+      if (!await armed(confirmation)) throw Error('OpenCode did not confirm the interrupt key.');
+      await assertOwned(h);
+      await tmux.sendKeys(h.pane.paneId, ['Escape']);
+      const end = Date.now() + 4000;
+      do {
+        const live = await observe(h, start.cursor);
+        if (live.events.some(e => e.type === 'session.execution.interrupted')) return;
+        await sleep();
+      } while (Date.now() < end);
+      throw Error('OpenCode interruption was not observed.');
+    });
+  }
+  async function close(h: Holder) {
+    return exclusive(h, async () => {
+      if (!onRoute(h, await fresh(h))) throw Error('OpenCode terminal switched sessions.');
+      await tmux.killPane(h.pane.paneId);
+      await removeFiles(dir(h));
+    });
+  }
+  return { ensure, find, send, observe, abort, close };
+}
+
+/** Shared by providers and terminal/websocket callers to serialize input to each owned pane. */
+export const openCodeWindows = createOpenCodeWindows();

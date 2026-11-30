@@ -50,3 +50,4 @@ export {
   startApiErrorRetries,
 } from '@/modules/tmux/api-error-retry.service.js';
 export { readInputBox } from '@/modules/tmux/tui-prompt.js';
+export { createOpenCodeWindows, openCodeWindows } from './opencode-windows.service.js';
