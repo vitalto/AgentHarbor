@@ -30,6 +30,8 @@ const tag = '@agentharbor-opencode';
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const emptyDraft = digest('');
+// Several readers can use the same on-disk observer (including during server reinitialization).
+const pendingSamples = new Map<string, Promise<Snapshot>>();
 const sleep = () => delay(35);
 const appRoot = findApplicationRoot(fileURLToPath(new URL('.', import.meta.url)));
 
@@ -106,7 +108,7 @@ export function createOpenCodeWindows(options: {
   const tmux = options.tmux ?? tmuxService;
   const stateRoot = () => path.resolve(options.stateDir ?? readAgentConfig().stateDir, 'opencode-tui');
   const resolveProfile = options.resolveProfile ?? resolveOpenCodeProfile;
-  const opening = new Map<string, Promise<Holder>>();
+  const opening = new Map<string, { cwd: Promise<string>; sessionId: string | null; result: Promise<Holder> }>();
   const controlling = new Set<string>();
   const dir = (h: Holder) => {
     if (!uuid.test(h.generation)) throw Error('Invalid OpenCode pane generation.');
@@ -124,7 +126,7 @@ export function createOpenCodeWindows(options: {
       && p.panePid === h.pane.panePid && !p.dead);
     if (!pane || await tmux.readWindowOption(pane.windowId, tag) !== JSON.stringify(meta(h))) throw Error('OpenCode pane ownership changed.');
   }
-  async function fresh(h: Holder) {
+  async function requestSnapshot(h: Holder) {
     await assertOwned(h);
     // A new sample after this request distinguishes a live editor from a stale but recent snapshot.
     const nonce = randomUUID();
@@ -132,13 +134,27 @@ export function createOpenCodeWindows(options: {
     const end = Date.now() + 2500;
     do {
       const s = await snapshot(h);
-      if (s?.challenge === nonce) {
-        await assertOwned(h);
-        return s;
-      }
+      if (s?.challenge === nonce) return s;
       await sleep();
     } while (Date.now() < end);
     throw Error('OpenCode observer is unavailable.');
+  }
+  async function fresh(h: Holder, sharePending = false) {
+    const key = dir(h);
+    let sample = pendingSamples.get(key);
+    // A control must sample after it was requested. Observers may share a pending
+    // challenge, including one started by a control, without overwriting its nonce.
+    if (sample && !sharePending) {
+      await sample.catch(() => {});
+      sample = pendingSamples.get(key);
+    }
+    if (!sample) {
+      sample = requestSnapshot(h).finally(() => pendingSamples.delete(key));
+      pendingSamples.set(key, sample);
+    }
+    const state = await sample;
+    await assertOwned(h);
+    return state;
   }
   async function locate(target: Target): Promise<Holder | null> {
     let found: Holder | null = null;
@@ -157,11 +173,17 @@ export function createOpenCodeWindows(options: {
     return found;
   }
   async function find(target: Target) {
-    const h = await locate({ ...target, cwd: await fs.realpath(target.cwd) });
+    return findCanonical({ ...target, cwd: await fs.realpath(target.cwd) });
+  }
+  async function findCanonical(target: Target) {
+    const h = await locate(target);
     if (!h) return null;
-    const s = await snapshot(h);
-    if (!s) throw Error('OpenCode observer is unavailable.');
-    if (!h.sessionId && !h.initialSessionId && s.firstSession && s.receipt?.sessionID === s.firstSession && s.lastUser && s.sessionID === s.firstSession) h.sessionId = s.firstSession;
+    const s = await fresh(h, true);
+    const { firstSession, receipt, lastUser } = s;
+    if (!h.sessionId && !h.initialSessionId && firstSession && s.sessionID === firstSession && receipt?.sessionID === firstSession
+      && lastUser && receipt.id === lastUser.id && receipt.digest === lastUser.digest) {
+      h.sessionId = firstSession;
+    }
     if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
     return h;
   }
@@ -172,9 +194,9 @@ export function createOpenCodeWindows(options: {
     await fs.rmdir(location).catch(() => {});
   }
   async function open(target: Target): Promise<Holder> {
-    const existing = await find(target);
+    const existing = await findCanonical(target);
     if (existing) return existing;
-    const cwd = await fs.realpath(target.cwd);
+    const cwd = target.cwd;
     const profile = await resolveProfile({ cwd });
     if (!profile) throw Error('OpenCode CLI profile unavailable.');
     const windows = profile.windowsInterop || process.platform === 'win32';
@@ -219,15 +241,18 @@ export function createOpenCodeWindows(options: {
       throw error;
     }
   }
-  function ensure(target: Target) {
+  async function ensure(target: Target) {
     const pending = opening.get(target.appId);
-    if (pending) return pending.then(h => {
-      if (!samePath(h.cwd, target.cwd, false) || (target.sessionId && h.sessionId !== target.sessionId)) throw Error('Conflicting OpenCode session launch.');
-      return h;
-    });
-    const start = open(target).finally(() => opening.delete(target.appId));
-    opening.set(target.appId, start);
-    return start;
+    if (pending) {
+      if (pending.sessionId !== target.sessionId) throw Error('Conflicting OpenCode session launch.');
+      const [original, incoming] = await Promise.all([pending.cwd, fs.realpath(target.cwd)]);
+      if (!samePath(original, incoming, process.platform === 'win32')) throw Error('Conflicting OpenCode project directory.');
+      return pending.result;
+    }
+    const cwd = fs.realpath(target.cwd);
+    const result = cwd.then(canonical => open({ ...target, cwd: canonical })).finally(() => opening.delete(target.appId));
+    opening.set(target.appId, { cwd, sessionId: target.sessionId, result });
+    return result;
   }
   async function exclusive<T>(h: Holder, work: () => Promise<T>) {
     if (controlling.has(h.generation)) throw Error('OpenCode terminal input already in progress.');
@@ -291,9 +316,8 @@ export function createOpenCodeWindows(options: {
     });
   }
   async function observe(h: Holder, after = 0) {
-    await assertOwned(h);
-    const s = await snapshot(h);
-    if (!s || !onRoute(h, s)) throw Error('OpenCode observer unavailable or terminal switched sessions.');
+    const s = await fresh(h, true);
+    if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
     let events: Event[] = [];
     if (s.cursor > after) {
       const log = await readSnapshotFile<{ generation: string; events: Event[] }>(path.join(dir(h), 'events.json'), 256 * 1024);
