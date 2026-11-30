@@ -1,7 +1,7 @@
 export { describeAgentSettings, getAgentConfig, readAgentConfig } from '@/modules/tmux/agent-config.js';
 export type { AgentConfig, AgentSettingsOverview } from '@/modules/tmux/agent-config.js';
 export { loadStoredAgentSettings, saveAgentSettings } from '@/modules/tmux/agent-settings.js';
-export { findTranscriptPath, findUnfinishedAgents } from '@/modules/tmux/agent-activity.js';
+export { findOpenCodeUnfinishedWork, findTranscriptPath, findUnfinishedAgents } from '@/modules/tmux/agent-activity.js';
 export type { UnfinishedAgent, UnfinishedWork } from '@/modules/tmux/agent-activity.js';
 export { writeHookSettings } from '@/modules/tmux/agent-launch.js';
 export { stopBackgroundCommand } from '@/modules/tmux/background-commands.js';
@@ -45,6 +45,8 @@ export { startIdleReaper } from '@/modules/tmux/idle-reaper.service.js';
 export {
   isAwaitingApiErrorRetry,
   planApiErrorRetry,
+  planOpenCodeApiErrorRetry,
+  API_ERROR_RETRY_MARKER,
   readApiErrorRetrySettings,
   readTranscriptEnd,
   startApiErrorRetries,

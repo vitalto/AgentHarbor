@@ -67,4 +67,22 @@ export const openCodeDb = {
   forgetUnsent(appId: string, id: string) {
     getConnection().prepare('DELETE FROM opencode_inputs WHERE app_id=? AND client_id=? AND native_message_id IS NULL').run(appId, id);
   },
+  // Persist the attempt before native Enter so an uncertain receipt never causes a second send after restart.
+  claimRetry(appId: string, nativeId: string, generation: string, failedSeq: number, attempt: number, beforeCursor: number, digest: string) {
+    return getConnection().prepare(`INSERT INTO opencode_retry (app_id,native_id,generation,failed_seq,attempt,before_cursor,digest)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(app_id) DO UPDATE SET native_id=excluded.native_id,generation=excluded.generation,
+        failed_seq=excluded.failed_seq,attempt=excluded.attempt,before_cursor=excluded.before_cursor,digest=excluded.digest,retry_user_id=NULL
+      WHERE opencode_retry.native_id<>excluded.native_id OR opencode_retry.generation<>excluded.generation
+        OR opencode_retry.failed_seq<excluded.failed_seq`)
+      .run(appId, nativeId, generation, failedSeq, attempt, beforeCursor, digest).changes > 0;
+  },
+  retry(appId: string) {
+    return getConnection().prepare('SELECT native_id,generation,failed_seq,attempt,before_cursor,digest,retry_user_id FROM opencode_retry WHERE app_id=?')
+      .get(appId) as { native_id: string; generation: string; failed_seq: number; attempt: number; before_cursor: number;
+        digest: string; retry_user_id: string | null } | undefined;
+  },
+  acceptRetry(appId: string, generation: string, failedSeq: number, retryUserId: string) {
+    getConnection().prepare('UPDATE opencode_retry SET retry_user_id=? WHERE app_id=? AND generation=? AND failed_seq=?')
+      .run(retryUserId, appId, generation, failedSeq);
+  },
 };

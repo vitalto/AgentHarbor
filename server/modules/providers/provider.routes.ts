@@ -86,6 +86,11 @@ const parseWorkflowAgentId = (value: unknown): string => {
   return agentId;
 };
 
+const parseSubagentId = (value: unknown): string => {
+  const agentId = readPathParam(value, 'agentId');
+  return /^ses_[A-Za-z0-9]{1,64}$/.test(agentId) ? agentId : parseWorkflowAgentId(agentId);
+};
+
 const BACKGROUND_TASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 const parseBackgroundTaskId = (value: unknown): string => {
@@ -1151,7 +1156,7 @@ router.get(
   '/sessions/:sessionId/subagents/:agentId',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
-    const agentId = parseWorkflowAgentId(req.params.agentId);
+    const agentId = parseSubagentId(req.params.agentId);
     res.json(createApiSuccessResponse(await sessionsService.readSubagentActivity(sessionId, agentId)));
   }),
 );

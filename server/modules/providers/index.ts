@@ -20,6 +20,7 @@ export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 
 export { startBackgroundCommandReminders } from './services/background-command-reminder.service.js';
 export { createOpenCodeSessionStore } from './list/opencode/opencode-session-store.js';
+export { createOpenCodeLifecycle } from './list/opencode/opencode-lifecycle.service.js';
 
 // Application and WebSocket gateways share this owned OpenCode Terminal and its receipt identity.
 export { openCodeTerminal, openCodeInputDigest } from './list/opencode/opencode-runtime.provider.js';

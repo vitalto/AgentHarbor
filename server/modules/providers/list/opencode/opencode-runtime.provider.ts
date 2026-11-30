@@ -145,7 +145,7 @@ async function emitHistory(holder: Holder, userId: string | undefined, send: (ms
 }
 
 const watches = new Map<string, {
-  viewers: Set<Viewer>; stream: Stream; holder: Holder | null; dialogFrame?: string;
+  viewers: Set<Viewer>; stream: Stream; holder: Holder | null; dialogFrame?: string; childState?: string;
   pendingEnd?: Observation['events'][number];
 }>();
 const running = new Set<string>();
@@ -160,7 +160,15 @@ function publishDialog(id: string, prompt: NonNullable<Awaited<ReturnType<typeof
 }
 
 async function observeDialog(holder: Holder, state: Observation) {
-  if (!watches.has(holder.appId)) return;
+  const watch = watches.get(holder.appId);
+  if (!watch) return;
+  const children = (state.runtime?.work ?? []).filter(task => task.kind === 'subagent');
+  const childState = children.map(task => `${task.id}:${openCodeWindows.canStopTask(state, task)}`).sort().join(',');
+  if (childState !== watch.childState && (childState || watch.childState)) {
+    const frame = JSON.stringify({ kind: 'subagents_updated', sessionId: holder.appId });
+    for (const viewer of watch.viewers) if (viewer.readyState === 1) viewer.send(frame);
+  }
+  watch.childState = childState;
   const view = state.activity === 'waiting' ? await openCodeWindows.dialog(holder, state) : null;
   const prompt = view?.prompt;
   // A native text field focused from Shell belongs to that editor until the user finishes it.
@@ -198,7 +206,9 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
           watch.stream = state(snapshot.generation);
           watch.stream.activity = previousActivity;
         }
-        if (snapshot.activity !== 'idle' || !changed || watch.stream.activity === 'unknown') applyEvents(id, watch.stream, snapshot, emit);
+        if (snapshot.activity !== 'idle' || !changed || watch.stream.activity === 'unknown' || snapshot.runtime?.work.length) {
+          applyEvents(id, watch.stream, snapshot, emit);
+        }
         if (changed || snapshot.gap || snapshot.events.some(e => e.type === 'session.inbox.enqueued')) {
           await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, row => {
             if (row.role === 'assistant') watch.stream.rows.set(row.id, row);
@@ -238,7 +248,7 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
 function resumeWatching(holder: Holder, cursor: number) {
   const prior = watches.get(holder.appId);
   if (!prior) return;
-  const next = { viewers: prior.viewers, dialogFrame: prior.dialogFrame, holder, stream: state(holder.generation, cursor) };
+  const next = { viewers: prior.viewers, dialogFrame: prior.dialogFrame, childState: prior.childState, holder, stream: state(holder.generation, cursor) };
   next.stream.activity = 'idle';
   watches.set(holder.appId, next);
   void watchLoop(holder.appId, next);
@@ -246,6 +256,17 @@ function resumeWatching(holder: Holder, cursor: number) {
 
 /** Server and Shell gateway use the owned native pane for Terminal, reconnect observations and verified input. */
 export const openCodeTerminal = {
+  async inspect(id: string, ownedIds?: string[]) {
+    const holder = await getWindow(id, false, ownedIds);
+    if (!holder) return null;
+    const snapshot = await openCodeWindows.observe(holder, Number.MAX_SAFE_INTEGER);
+    return { holder, snapshot };
+  },
+  async listWork(id: string) {
+    const inspected = await this.inspect(id).catch(() => null);
+    const snapshot = inspected?.snapshot;
+    return snapshot?.runtime?.work.map(task => ({ ...task, canStop: openCodeWindows.canStopTask(snapshot, task) })) ?? [];
+  },
   async chooseDialog(id: string, request: string, index: number, text?: string) {
     try {
       const holder = await getWindow(id, false);
@@ -331,7 +352,7 @@ export const openCodeTerminal = {
         const holder = watches.get(id)?.holder ?? await getWindow(id, false);
         if (!holder) return null;
         const snapshot = await openCodeWindows.observe(holder);
-        return { session, holder, activity: snapshot.activity, nativeId: holder.sessionId };
+        return { session, holder, activity: snapshot.activity, nativeId: holder.sessionId, work: snapshot.runtime?.work ?? [] };
       } catch { return null; }
     }));
     return rows.filter(row => row !== null);
@@ -376,6 +397,12 @@ export const openCodeTerminal = {
 
 /** Executes ordinary WebSocket and CLI turns through the same actual OpenCode TUI as Terminal. */
 export const openCodeRuntime: IProviderRuntime = {
+  async stopBackgroundTask(id, taskId) {
+    try {
+      const current = await openCodeTerminal.inspect(id);
+      return current ? await openCodeWindows.stopBackgroundTask(current.holder, taskId) : false;
+    } catch { return false; }
+  },
   async run(command, options, writer) {
     const id = String(options.sessionId);
     const clientId = options.openCodeReservationId ?? options.clientMessageId;

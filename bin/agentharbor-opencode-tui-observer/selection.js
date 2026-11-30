@@ -30,6 +30,15 @@ function readMenu(context, focus) {
   return { title, filterDigest: createHash('sha256').update(filter?.plainText ?? '').digest('hex'), rows: rows.slice(0, 32) };
 }
 
+// Used by the observer to verify the selected native agent for automatic continuation.
+export function readComposerAgent(context, focused) {
+  if (!focused) return null;
+  const agents = context.data.location?.agent.list() ?? [];
+  const footer = children(focused.parent).find(node => children(children(node)[0]).some(n => text(n)));
+  const agentName = text(children(children(footer)[0])[0]);
+  return agents.find(agent => agent.mode !== 'subagent' && !agent.hidden && agent.name === agentName)?.id ?? null;
+}
+
 // tmux receives only names and variant IDs from the local catalog. Provider settings may contain credentials.
 export function readSelection(context, focused, current, challenge) {
   if (!challenge.startsWith('[')) return null;
@@ -38,13 +47,11 @@ export function readSelection(context, focused, current, challenge) {
   const models = location?.model.list() ?? [];
   const providers = location?.provider.list() ?? [];
   const agents = (location?.agent.list() ?? []).filter(a => a.mode !== 'subagent' && !a.hidden);
-  const footer = children(focused?.parent).find(node => children(children(node)[0]).some(n => text(n)));
-  const agentName = text(children(children(footer)[0])[0]);
   const model = models.find(m => m.providerID + '/' + m.id === requested);
   const providerName = id => providers.find(p => p.id === id)?.name;
   const provider = model && providerName(model.providerID);
   const unique = model && models.filter(m => m.name === model.name && providerName(m.providerID) === provider).length === 1;
-  return { agent: agents.find(a => a.name === agentName)?.id ?? null,
+  return { agent: readComposerAgent(context, focused),
     agents: agents.map(a => a.id).slice(0, 80),
     target: model && provider && unique ? { id: requested, name: model.name, provider,
       variants: (model.variants ?? []).map(v => v.id) } : null,

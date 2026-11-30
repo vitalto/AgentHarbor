@@ -7,3 +7,4 @@ export { chatRunRegistry } from './services/chat-run-registry.service.js';
 export { broadcastSessionUpserted, broadcastSessionUpsertedBatch } from './services/session-upsert-broadcast.service.js';
 export type { ChatWebSocketDependencies, ProviderRuntimeGateway } from './services/chat-websocket.service.js';
 export { createChatRouter } from './chat.routes.js';
+export { hasQueuedOpenCodeWork, runUnqueuedOpenCodeAction } from './services/chat-websocket.service.js';

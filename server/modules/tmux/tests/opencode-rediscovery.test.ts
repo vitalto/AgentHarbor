@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+
+import type { OpenCodeRuntimeSnapshot } from '@/shared/types.js';
 
 import { createOpenCodeWindows } from '../opencode-windows.service.js';
 import { createTmuxService } from '../tmux.service.js';
@@ -19,8 +21,10 @@ function fixture(t: TestContext) {
     paneId: pane.paneId, panePid: pane.panePid });
   const nativeId = 'ses_bound';
   const user = { id: 'msg_1', digest: 'aa' };
+  const runtime: OpenCodeRuntimeSnapshot = { launchedAt: Date.now(), pending: 0, nativeRetry: null, execution: null, work: [], overflow: false };
   const state = { generation, paneId: pane.paneId, pid: 400, at: Date.now(), cwd, challenge: '', route: 'session', routeEpoch: 2,
-    sessionID: nativeId, firstSession: nativeId, draft: null, activity: 'idle', lastUser: { ...user },
+    sessionID: nativeId, firstSession: nativeId, draft: null as string | null, activity: 'idle', lastUser: { ...user }, runtime,
+    editor: { y: 0, height: 1 } as { y: number; height: number } | null,
     receipt: { seq: 1, sessionID: nativeId, ...user }, cursor: 0 };
   const request = path.join(dir, 'request');
   fs.writeFileSync(request, '');
@@ -41,8 +45,73 @@ function fixture(t: TestContext) {
   t.mock.method(tmux, 'listPanes', async () => [pane]);
   t.mock.method(tmux, 'readWindowOption', async () => tag);
   const service = createOpenCodeWindows({ tmux, stateDir: root });
-  return { service, nativeId, cwd, tmux, pane, state, samples, stop: () => { enabled = false; }, write };
+  return { service, nativeId, cwd, tmux, pane, state, dir, samples, stop: () => { enabled = false; }, write };
 }
+
+const emptyDraft = createHash('sha256').update('').digest('hex');
+const composer = ['', '', '  ┃ Build · Fixture', '  ╹▀', ''];
+
+test('idle closure rechecks the exact pane and gives a draft, viewer or queued input priority', async t => {
+  const f = fixture(t);
+  f.state.draft = emptyDraft;
+  const holder = await f.service.find({ appId: 'one', cwd: f.cwd, sessionId: f.nativeId });
+  assert.ok(holder);
+  t.mock.method(f.tmux, 'capturePane', async () => composer);
+  const kill = t.mock.method(f.tmux, 'killPane', async () => { f.stop(); });
+  const viewers = t.mock.method(f.tmux, 'countViewers', async () => 1);
+  assert.equal(await f.service.closeWhenIdle(holder, () => true), false);
+  viewers.mock.mockImplementation(async () => 0);
+  assert.equal(await f.service.closeWhenIdle(holder, () => false), false);
+  f.state.draft = 'manual draft digest';
+  assert.equal(await f.service.closeWhenIdle(holder, () => true), false);
+  f.state.draft = emptyDraft;
+  f.state.runtime.pending = 1;
+  assert.equal(await f.service.closeWhenIdle(holder, () => true), false);
+  f.state.runtime.pending = 0;
+  assert.equal(await f.service.closeWhenIdle(holder, async () => { f.state.activity = 'active'; return true; }), false);
+  f.state.activity = 'idle';
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(await f.service.closeWhenIdle(holder, () => true), true);
+  assert.deepEqual(kill.mock.calls.map(call => call.arguments), [[f.pane.paneId]]);
+  assert.equal(fs.existsSync(f.dir), false);
+});
+
+test('background stop refuses duplicates and a picker-shaped transcript when the composer still has focus', async t => {
+  const f = fixture(t);
+  f.state.draft = emptyDraft;
+  const holder = await f.service.find({ appId: 'one', cwd: f.cwd, sessionId: f.nativeId });
+  assert.ok(holder);
+  const keys = t.mock.method(f.tmux, 'sendKeys', async () => {});
+  const title = 'sleep 10';
+  const task = { id: 'sh_1', kind: 'shell' as const, owner: f.nativeId, title, startedAt: Date.now(), toolUseId: null };
+  const screen = ['  ┃  Subagents  Shell  Terminals   esc', '  ┃  sleep 10', '  ┃  output enter  kill ctrl+d  tabs ←/→'];
+  t.mock.method(f.tmux, 'capturePane', async () => [...composer.slice(0, -1), '  ↓ 1 shell  ctrl+p commands', ...screen]);
+  f.state.runtime.work = [task, { ...task, id: 'sh_2' }];
+  assert.equal(await f.service.stopBackgroundTask(holder, task.id), false);
+  assert.deepEqual(keys.mock.calls.map(call => call.arguments[1]), []);
+  f.state.runtime.work = [task];
+  assert.equal(await f.service.stopBackgroundTask(holder, task.id), false);
+  assert.deepEqual(keys.mock.calls.map(call => call.arguments[1]), [['Down']]);
+});
+
+test('a late Runtime veto clears only its exact injected native draft and sends no Enter', async t => {
+  const f = fixture(t);
+  f.state.draft = emptyDraft;
+  const holder = await f.service.find({ appId: 'one', cwd: f.cwd, sessionId: f.nativeId });
+  assert.ok(holder);
+  t.mock.method(f.tmux, 'capturePane', async () => composer);
+  let blocked = false;
+  const keys = t.mock.method(f.tmux, 'sendKeys', async (_id: string, names: string[]) => {
+    if (names[0] === 'C-u') f.state.draft = emptyDraft;
+  });
+  t.mock.method(f.tmux, 'pasteText', async (_id: string, text: string) => {
+    f.state.draft = createHash('sha256').update(text).digest('hex');
+    blocked = true;
+  });
+  await assert.rejects(f.service.send(holder, 'automatic continuation', undefined, [], undefined, () => !blocked), /Runtime input changed/);
+  assert.equal(f.state.draft, emptyDraft);
+  assert.deepEqual(keys.mock.calls.map(call => call.arguments[1]), [['C-u']]);
+});
 
 for (const exactFirst of [true, false]) {
   test('single-flight distinguishes a requested new chat and resume, exact first = ' + exactFirst, async t => {

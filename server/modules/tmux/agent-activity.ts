@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { getAgentConfig, type AgentConfig } from '@/modules/tmux/agent-config.js';
 import { readClaudeProcesses, type ClaudeProcess } from '@/modules/tmux/claude-status.js';
+import type { OpenCodeRuntimeSnapshot } from '@/shared/types.js';
 
 /**
  * A subagent whose transcript changed this recently counts as running. Claude
@@ -12,12 +13,9 @@ import { readClaudeProcesses, type ClaudeProcess } from '@/modules/tmux/claude-s
 export const SUBAGENT_ACTIVE_WINDOW_MS = 90_000;
 
 /**
- * What keeps a Claude process from being done: a turn, a background command or
- * a subagent. A menu waiting for the user (status `waiting`) is not on the
- * list: permission prompts and AskUserQuestion never time out, so nothing
- * happens there until someone answers.
+ * Blocking work shown in Settings. Each provider classifies its own live terminal signals.
  */
-export type UnfinishedWork = 'turn' | 'background-command' | 'subagent' | 'api-retry';
+export type UnfinishedWork = 'turn' | 'background-command' | 'subagent' | 'api-retry' | 'waiting' | 'unknown';
 
 export type UnfinishedAgent = {
   providerSessionId: string;
@@ -62,6 +60,26 @@ export function findUnfinishedWork(
     return 'subagent';
   }
   return null;
+}
+
+/** Runtime consumers share the conservative OpenCode activity decision for both idle close and power control. */
+export function findOpenCodeUnfinishedWork(facts: {
+  runtime: OpenCodeRuntimeSnapshot | null | undefined;
+  activity: 'active' | 'idle' | 'waiting' | 'unknown';
+  emptyComposer: boolean;
+  timeBusy: number | null;
+  timeIdle: number | null;
+  appBusy: boolean;
+  awaitingRetry: boolean;
+}): UnfinishedWork | null {
+  const { runtime, activity } = facts;
+  if (!runtime || activity === 'unknown') return 'unknown';
+  if (activity === 'waiting') return 'waiting';
+  if (runtime.nativeRetry || facts.awaitingRetry) return 'api-retry';
+  if (activity === 'active' || facts.appBusy || runtime.pending > 0 || (facts.timeBusy ?? 0) > (facts.timeIdle ?? 0)) return 'turn';
+  if (runtime.work.some(task => task.kind === 'subagent')) return 'subagent';
+  if (runtime.overflow || runtime.work.length > 0) return 'background-command';
+  return facts.emptyComposer ? null : 'waiting';
 }
 
 /** Claude keeps a project's transcripts in a directory named after its cwd, every character but [A-Za-z0-9] turned into `-`. */

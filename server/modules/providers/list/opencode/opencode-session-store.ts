@@ -286,6 +286,17 @@ export function createOpenCodeSessionStore(profile: Profile) {
       return { ok: true, value: row ? mapSession(row, profile.toLocalPath) : null } as const;
     },
 
+    async readRuntime(id: string) {
+      const result = await query<{ directory: string; time_busy: number | null; time_idle: number | null;
+        idle_outcome: string | null; time_archived: number | null; last_user: string | null }>(`
+        SELECT s.directory,s.time_busy,s.time_idle,s.idle_outcome,s.time_archived,
+          (SELECT id FROM session_message WHERE session_id = s.id AND type='user' ORDER BY seq DESC, id DESC LIMIT 1) AS last_user
+        FROM session_v2 s WHERE s.id=?
+      `, [id]);
+      if (!result.ok) return result;
+      return { ok: true, value: result.value.at(0) ?? null } as const;
+    },
+
     // Native timestamps can predate commit. Reconcile a periodic full scan or
     // observed TUI changes independently of the inclusive timestamp filter.
     async listSessions(options: { afterId?: string; changedSince?: number; limit?: number } = {}) {

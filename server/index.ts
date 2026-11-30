@@ -12,6 +12,7 @@ import cors from 'cors';
 import { AppError, findApplicationRoot, getModuleDirectory, terminalTextStyles } from '@/shared/utils.js';
 import {
     closeSessionsWatcher,
+    createOpenCodeLifecycle,
     openCodeTerminal,
     initializeSessionsWatcher,
     providerRuntimeService,
@@ -30,7 +31,8 @@ import {
     startIdleReaper,
     writeHookSettings,
 } from '@/modules/tmux/index.js';
-import { chatRunRegistry, createChatRouter, createWebSocketServer, type ChatWebSocketDependencies } from '@/modules/websocket/index.js';
+import { chatRunRegistry, createChatRouter, createWebSocketServer, hasQueuedOpenCodeWork, runUnqueuedOpenCodeAction,
+    type ChatWebSocketDependencies } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
 
@@ -118,12 +120,6 @@ const sessionMonitor = configureSessionMonitor({
 });
 writeHookSettings(getAgentConfig());
 sessionMonitor.start();
-startIdleReaper((providerSessionId) => {
-    const session = sessionsDb.getSessionByProviderSessionId(providerSessionId);
-    return Boolean(session && chatRunRegistry.isProcessing(session.session_id));
-});
-startBackgroundCommandReminders();
-startApiErrorRetries();
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
 // A completed run stays subscribable while its session's background work
@@ -412,7 +408,17 @@ async function startServer() {
         // Initialize authentication database
         await initializeDatabase();
         loadStoredAgentSettings();
-        startShutdownWhenIdle();
+        const openCodeLifecycle = createOpenCodeLifecycle({
+            isAppBusy: id => chatRunRegistry.isProcessing(id) || hasQueuedOpenCodeWork(id),
+            whenUnqueued: runUnqueuedOpenCodeAction,
+        });
+        startIdleReaper((providerSessionId) => {
+            const session = sessionsDb.getSessionByProviderSessionId(providerSessionId);
+            return Boolean(session && chatRunRegistry.isProcessing(session.session_id));
+        }, openCodeLifecycle.sweepIdle);
+        startBackgroundCommandReminders(openCodeLifecycle.sweepReminders);
+        startApiErrorRetries(openCodeLifecycle.sweepRetries);
+        startShutdownWhenIdle(openCodeLifecycle.findUnfinishedAgents);
 
         // Configure Web Push (VAPID keys)
         configureWebPush();

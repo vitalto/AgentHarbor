@@ -59,6 +59,32 @@ test('OpenCode staging only cleans its own copy and rejects a substituted upload
   assert.equal(await fs.readFile(manifest + '.tmp', 'utf8'), 'user replacement');
 });
 
+test('OpenCode attachment retention deletes an expired owned staged copy only', { skip: process.platform === 'win32' }, async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ah-upload-retention-'));
+  const previous = process.env.HOME;
+  process.env.HOME = temp;
+  t.after(async () => { if (previous === undefined) delete process.env.HOME; else process.env.HOME = previous; await fs.rm(temp, { recursive: true, force: true }); });
+  const uploads = path.join(temp, '.agentharbor', 'assets');
+  const cwd = path.join(temp, 'project');
+  const observer = path.join(temp, 'observer');
+  await Promise.all([uploads, cwd, observer].map(directory => fs.mkdir(directory, { recursive: true })));
+  const upload = path.join(uploads, 'note.txt');
+  await fs.writeFile(upload, 'original upload');
+  const [copy] = await stageOpenCodeAttachments(cwd, observer, [{ path: 'note.txt' }]);
+  const stagedFile = path.join(cwd, copy.relative);
+  const unrelatedFile = path.join(path.dirname(stagedFile), 'user.txt');
+  await fs.writeFile(unrelatedFile, 'belongs to the user');
+  const manifest = path.join(observer, 'attachments.json');
+  const day = 86_400_000;
+  const now = (await fs.stat(manifest)).mtimeMs;
+  await releaseOpenCodeAttachments(cwd, observer, { olderThan: now - day });
+  assert.equal(await fs.readFile(stagedFile, 'utf8'), 'original upload');
+  await releaseOpenCodeAttachments(cwd, observer, { olderThan: now + day });
+  await assert.rejects(fs.access(stagedFile), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(unrelatedFile, 'utf8'), 'belongs to the user');
+  assert.equal(await fs.readFile(upload, 'utf8'), 'original upload');
+});
+
 test('OpenCode picker requires one complete staged path in the result row above the composer', () => {
   const relative = 'ah-upload-Fx9as1/Fx9as1-2-Заметка_дня.txt';
   const row = (value: string) => '  ┃ ' + value + '   ┃';

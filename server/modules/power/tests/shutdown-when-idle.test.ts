@@ -11,6 +11,7 @@ const busyAgent: UnfinishedAgent = { providerSessionId: 'session-1', cwd: '/home
 function createHarness({ failShutdown = false } = {}) {
   let clock = 1_000_000;
   let agents: UnfinishedAgent[] = [busyAgent];
+  let readingError: Error | null = null;
   let cancellations = 0;
   const shutdownDelays: number[] = [];
   const notifications: Array<[number | null, string]> = [];
@@ -26,7 +27,10 @@ function createHarness({ failShutdown = false } = {}) {
     },
   };
   const service = createShutdownWhenIdle({
-    findUnfinishedAgents: async () => agents,
+    findUnfinishedAgents: async () => {
+      if (readingError) throw readingError;
+      return agents;
+    },
     powerControl,
     notify: (userId, message) => notifications.push([userId, message]),
     now: () => clock,
@@ -43,6 +47,7 @@ function createHarness({ failShutdown = false } = {}) {
     setAgents: (next: UnfinishedAgent[]) => {
       agents = next;
     },
+    setReadingError: (next: Error | null) => { readingError = next; },
     cancellations: () => cancellations,
   };
 }
@@ -54,6 +59,26 @@ test('nothing happens while it is not armed', async () => {
   advance(QUIET_PERIOD_MS);
   await service.check();
   assert.deepEqual(shutdownDelays, []);
+});
+
+test('failed work discovery interrupts the quiet period even when previous agents looked idle', async () => {
+  const { service, setAgents, setReadingError, advance, shutdownDelays } = createHarness();
+  setAgents([]);
+  await service.arm(7);
+  advance(QUIET_PERIOD_MS - 1);
+  setReadingError(new Error('OpenCode ownership is unavailable'));
+  await service.check();
+  assert.equal(service.getState().idleSince, null);
+  advance(QUIET_PERIOD_MS);
+  await service.check();
+  assert.deepEqual(shutdownDelays, []);
+  setReadingError(null);
+  await service.check();
+  assert.deepEqual(shutdownDelays, []);
+  assert.equal(service.getState().lastError, null);
+  advance(QUIET_PERIOD_MS);
+  await service.check();
+  assert.deepEqual(shutdownDelays, [60]);
 });
 
 test('arming lists the agents still working, and they hold the shutdown back', async () => {

@@ -12,7 +12,7 @@ import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/m
 import { openCodeInputDigest, openCodeTerminal } from '@/modules/providers/index.js';
 import { createChatRouter } from '@/modules/websocket/chat.routes.js';
 import { AppError } from '@/shared/utils.js';
-import { sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
+import { hasQueuedOpenCodeWork, runUnqueuedOpenCodeAction, sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
@@ -203,5 +203,31 @@ test('disconnecting the last HTTP waiter removes an unsubmitted OpenCode reserva
     assert.ok((await Promise.all([a, b])).every(result => 'code' in result && result.code === 'INPUT_NOT_SUBMITTED'));
     assert.equal(openCodeDb.input(id, 'abandoned'), undefined);
     assert.deepEqual(recorded.runs, []);
+  });
+});
+
+test('a follow-up arriving during Runtime input gets priority before Enter and keeps its FIFO reservation', async t => {
+  await withSession({ busy: false }, async (_recorded, dependencies) => {
+    const id = 'runtime-fifo-priority';
+    sessionsDb.createAppSession(id, 'opencode', '/fixture');
+    const wait = t.mock.method(openCodeTerminal, 'waitForInput', async () => ({ holder: {}, waited: false }));
+    const commands: string[] = [];
+    dependencies.runtime.run = async (_provider, command, options) => {
+      commands.push(command);
+      options.onInputSubmitted();
+    };
+    let pressEnter!: () => void;
+    const beforeEnter = new Promise<void>(resolve => { pressEnter = resolve; });
+    const automation = runUnqueuedOpenCodeAction(id, async () => {
+      await beforeEnter;
+      return !hasQueuedOpenCodeWork(id);
+    });
+    const user = sendWithoutSocket(1, { sessionId: id, content: 'next user prompt', clientMessageId: 'next' }, dependencies);
+    assert.ok(hasQueuedOpenCodeWork(id));
+    assert.equal(wait.mock.callCount(), 0, 'the user queue waits for in-flight native control to release');
+    pressEnter();
+    assert.equal(await automation, false, 'a newer user request vetoes the automatic Enter');
+    assert.deepEqual(await user, { delivery: 'started' });
+    assert.deepEqual(commands, ['next user prompt']);
   });
 });

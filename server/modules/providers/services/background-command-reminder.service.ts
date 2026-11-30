@@ -172,9 +172,9 @@ async function sweepCodexReminders(now: number, intervalMs: number, listThreads:
 
 let sweepInFlight: Promise<number> | null = null;
 
-/** The scheduler checks both providers at the shared interval and retries undelivered reminders on the next sweep. */
+/** The scheduler checks the providers at the shared interval and retries undelivered reminders on the next sweep. */
 export function sweepBackgroundCommandReminders(now: number = Date.now(), listCodexThreads = listCodexLiveThreads,
-  sendCodexPrompt = sendCodexRuntimePrompt): Promise<number> {
+  sendCodexPrompt = sendCodexRuntimePrompt, sweepOpenCode = async (): Promise<number> => 0): Promise<number> {
   if (sweepInFlight) return sweepInFlight;
   const intervalMs = getAgentConfig().backgroundReminderMinutes * 60_000;
   if (intervalMs <= 0) {
@@ -184,6 +184,7 @@ export function sweepBackgroundCommandReminders(now: number = Date.now(), listCo
   sweepInFlight = Promise.allSettled([
     sweepClaudeReminders(now, intervalMs),
     sweepCodexReminders(now, intervalMs, listCodexThreads, sendCodexPrompt),
+    sweepOpenCode(),
   ]).then((results) => {
     let reminded = 0;
     for (const result of results) {
@@ -196,8 +197,8 @@ export function sweepBackgroundCommandReminders(now: number = Date.now(), listCo
 }
 
 /** The server starts this scheduler after loading the shared agent settings. */
-export function startBackgroundCommandReminders(): void {
-  const sweep = () => void sweepBackgroundCommandReminders()
+export function startBackgroundCommandReminders(sweepOpenCode?: () => Promise<number>): void {
+  const sweep = () => void sweepBackgroundCommandReminders(Date.now(), listCodexLiveThreads, sendCodexRuntimePrompt, sweepOpenCode)
     .catch((error) => console.error('[AgentHarbor] background command reminder sweep failed', error));
   sweep();
   setInterval(sweep, SWEEP_INTERVAL_MS).unref();

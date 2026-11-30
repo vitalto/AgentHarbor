@@ -12,6 +12,27 @@ import { withOpenCodeTerminalLaunch } from '../opencode-cli.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
+test('strict discovery rejects unreadable ownership on a live OpenCode window', async t => {
+  const tmux = createTmuxService({ socketName: 'unused' });
+  const primary = { windowId: '@1', windowName: 'fixture', paneId: '%1', panePid: 234, cwd: '/fixture',
+    dead: false, command: '', currentCommand: '' };
+  let owner: string | null = null;
+  t.mock.method(tmux, 'listPanes', async () => [primary, { ...primary, paneId: '%2', panePid: 235 }]);
+  t.mock.method(tmux, 'readWindowOption', async () => owner);
+  const windows = createOpenCodeWindows({ tmux });
+
+  assert.deepEqual(await windows.listAppIds(true), []);
+  owner = JSON.stringify({ appId: 'live-without-session-row', paneId: '%1', panePid: 234, cwd: '/fixture',
+    nativeCwd: '/fixture', windowId: '@1', generation: '0ebd996c-ca14-45a6-ba01-10c820adfe10', windows: false, initialSessionId: null });
+  assert.deepEqual(await windows.listAppIds(true), ['live-without-session-row']);
+
+  for (const invalid of ['{', '{}']) {
+    owner = invalid;
+    await assert.rejects(windows.listAppIds(true));
+    assert.deepEqual(await windows.listAppIds(), []);
+  }
+});
+
 test('terminal binds the submitted native message, retains local edits, and rejects a replaced holder', {
   skip: process.platform === 'win32',
 }, async (t) => {

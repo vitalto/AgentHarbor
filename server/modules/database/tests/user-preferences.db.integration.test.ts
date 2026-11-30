@@ -108,6 +108,9 @@ test('drafts round-trip text and queued message per scope', async () => {
     assert.equal(byScope.get('session-a')?.queuedMessage, null);
     assert.equal(byScope.get('project:p1')?.text, '');
     assert.deepEqual(byScope.get('project:p1')?.queuedMessage, { content: 'run it' });
+    assert.equal(sessionDraftsDb.hasPendingDraft('session-a'), true);
+    assert.equal(sessionDraftsDb.hasPendingDraft('project:p1'), true);
+    assert.equal(sessionDraftsDb.hasPendingDraft('unrelated'), false);
   });
 });
 
@@ -117,6 +120,7 @@ test('saving an empty draft deletes the row rather than keeping a blank one', as
     sessionDraftsDb.saveDraft(USER_ID, 'session-a', { text: '', queuedMessage: null });
 
     assert.deepEqual(sessionDraftsDb.getDrafts(USER_ID), []);
+    assert.equal(sessionDraftsDb.hasPendingDraft('session-a'), false);
   });
 });
 

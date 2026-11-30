@@ -12,6 +12,7 @@ import { paneRegistry, type PaneSession } from '@/modules/tmux/pane-registry.ser
 import { tmuxService } from '@/modules/tmux/tmux.service.js';
 import { readInputBox } from '@/modules/tmux/tui-prompt.js';
 import { runWindowsPowerShell } from '@/modules/tmux/windows-powershell.js';
+import type { OpenCodeExecution } from '@/shared/types.js';
 
 const SWEEP_INTERVAL_MS = 30_000;
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
@@ -165,6 +166,23 @@ export function planCodexApiErrorRetry(tail: string, settings: ApiErrorRetrySett
   const failed = readCodexRetryFailure(tail, API_ERROR_RETRY_MARKER);
   if (!failed) return { kind: 'none' };
   return planRetry(settings, now, failed.errorAt, failed.errorUuid, failed.errorText, failed.retriesSent);
+}
+
+/** The OpenCode lifecycle applies the shared backoff to a finalized, structured native failure. */
+export function planOpenCodeApiErrorRetry(execution: OpenCodeExecution, settings: ApiErrorRetrySettings, now: number,
+  retriesSent: number): ApiErrorRetryPlan {
+  const { failure, at } = execution;
+  if (execution.outcome !== 'failed' || !at || at > now || !failure) return { kind: 'none' };
+  const { type, status, retryAfterMs } = failure;
+  const temporaryStatus = status === 408 || status === 409 || status === 429 || (status !== undefined && status >= 500);
+  const transport = type === 'provider.transport' || type === 'provider.timeout' || type === 'provider.dns';
+  const temporary = (type === 'provider.internal' || type === 'provider.rate-limit' || transport)
+    && (status === undefined || temporaryStatus);
+  if (!temporary) return { kind: 'none' };
+  const errorText = 'a temporary OpenCode provider failure' + (status === undefined ? '' : ` (HTTP ${status})`);
+  const plan = planRetry(settings, now, at, String(execution.seq), errorText, retriesSent);
+  if (plan.kind === 'retry' && retryAfterMs) plan.dueAt = Math.max(plan.dueAt, at + retryAfterMs);
+  return plan;
 }
 
 export function formatApiErrorRetry(plan: Extract<ApiErrorRetryPlan, { kind: 'retry' }>, attempts: number): string {
@@ -351,15 +369,16 @@ async function sweepClaudeRetries(settings: ApiErrorRetrySettings, now: number):
 
 const codexRetryRuntime = { listThreads: listCodexLiveThreads, online: networkLooksUp, send: sendCodexRuntimePrompt };
 
-/** The tmux scheduler checks both providers independently for failed turns awaiting continuation. */
-export async function sweepApiErrorRetries(now: number = Date.now(), codex = codexRetryRuntime): Promise<number> {
+/** The tmux scheduler checks each provider independently for failed turns awaiting continuation. */
+export async function sweepApiErrorRetries(now: number = Date.now(), codex = codexRetryRuntime,
+  sweepOpenCode = async (): Promise<number> => 0): Promise<number> {
   const settings = readApiErrorRetrySettings();
   if (settings.attempts <= 0) {
     sessionsAwaitingRetry.clear();
     codexAwaitingRetry.clear();
     return 0;
   }
-  const providers = await Promise.allSettled([sweepClaudeRetries(settings, now), sweepCodexRetries(settings, now, codex)]);
+  const providers = await Promise.allSettled([sweepClaudeRetries(settings, now), sweepCodexRetries(settings, now, codex), sweepOpenCode()]);
   let sent = 0;
   for (const result of providers) {
     if (result.status === 'fulfilled') sent += result.value;
@@ -368,14 +387,15 @@ export async function sweepApiErrorRetries(now: number = Date.now(), codex = cod
   return sent;
 }
 
-export function startApiErrorRetries(): void {
+/** Server injects the OpenCode sweep so the tmux scheduler remains independent of the provider registry. */
+export function startApiErrorRetries(sweepOpenCode?: () => Promise<number>): void {
   let sweeping = false;
   const sweep = () => {
     if (sweeping) {
       return;
     }
     sweeping = true;
-    void sweepApiErrorRetries()
+    void sweepApiErrorRetries(Date.now(), codexRetryRuntime, sweepOpenCode)
       .catch((error) => console.error('[AgentHarbor] API error retry sweep failed', error))
       .finally(() => {
         sweeping = false;

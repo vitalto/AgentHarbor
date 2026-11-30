@@ -312,4 +312,9 @@ CREATE TABLE IF NOT EXISTS opencode_inputs (
   client_id TEXT NOT NULL, digest TEXT NOT NULL, generation TEXT, before_cursor INTEGER,
   receipt_digest TEXT, attachment_message TEXT, native_message_id TEXT, PRIMARY KEY (app_id, client_id), UNIQUE(app_id, native_message_id)
 );
+CREATE TABLE IF NOT EXISTS opencode_retry (
+  app_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  native_id TEXT NOT NULL, generation TEXT NOT NULL, failed_seq INTEGER NOT NULL,
+  attempt INTEGER NOT NULL, before_cursor INTEGER NOT NULL, digest TEXT NOT NULL, retry_user_id TEXT
+);
 `;

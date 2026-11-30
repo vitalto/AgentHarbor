@@ -5,6 +5,7 @@ import {
   API_ERROR_RETRY_MARKER,
   formatApiErrorRetry,
   planApiErrorRetry,
+  planOpenCodeApiErrorRetry,
   type ApiErrorRetryPlan,
 } from '@/modules/tmux/api-error-retry.service.js';
 
@@ -136,4 +137,26 @@ test('the retry prompt names the attempt and the error and starts with the marke
   assert.ok(text.startsWith(`${API_ERROR_RETRY_MARKER} 2/3: `));
   assert.match(text, /"API Error: Connection lost"/);
   assert.doesNotMatch(text, /\n/);
+});
+test('OpenCode plans only confirmed native temporary failures using the configured backoff', () => {
+  const at = 1_000_000;
+  const failure = { outcome: 'failed' as const, failure: { type: 'provider.internal', status: 503 },
+    at, userId: 'msg_1', seq: 16, agent: 'build', model: { providerID: 'local-provider', modelID: 'mock', variant: null } };
+  const settings = { attempts: 2, delayMinutes: 2 };
+  const plan = planOpenCodeApiErrorRetry(failure, settings, at, 0);
+  assert.equal(plan.kind, 'retry');
+  if (plan.kind === 'retry') {
+    assert.equal(plan.dueAt, at + 120_000);
+    assert.match(plan.errorText, /503/);
+  }
+  assert.deepEqual(planOpenCodeApiErrorRetry(failure, { ...settings, attempts: 0 }, at, 0), { kind: 'none' });
+  const later = planOpenCodeApiErrorRetry(failure, settings, at, 1);
+  assert.equal(later.kind, 'retry');
+  if (later.kind === 'retry') assert.equal(later.dueAt, at + 360_000);
+  assert.equal(planOpenCodeApiErrorRetry(failure, { ...settings, attempts: 1 }, at, 1).kind, 'exhausted');
+  assert.deepEqual(planOpenCodeApiErrorRetry({ ...failure, outcome: 'interrupted' }, settings, at, 0), { kind: 'none' });
+  for (const error of [{ type: 'provider.auth', status: 401 }, { type: 'provider.invalid-request', status: 400 },
+    { type: 'provider.quota', status: 429 }, { type: 'provider.internal', status: 400 }, { type: 'unknown', status: 503 }]) {
+    assert.deepEqual(planOpenCodeApiErrorRetry({ ...failure, failure: error }, settings, at, 0), { kind: 'none' });
+  }
 });

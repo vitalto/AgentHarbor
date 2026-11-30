@@ -500,6 +500,8 @@ export type SessionSubagent = {
   background: boolean;
   /** Its transcript was written moments ago. */
   running: boolean;
+  /** The managed terminal offers a verified stop action for this exact child. */
+  canStop?: boolean;
   startedAt: string | null;
   updatedAt: string;
 };
@@ -561,6 +563,8 @@ export type BackgroundCommandInfo = {
   command: string;
   description?: string;
   outputFile?: string;
+  /** False when the terminal cannot safely stop this command from Chat. */
+  canStop?: boolean;
   /** Epoch ms of the launch acknowledgement. */
   startedAt: number;
 };
@@ -1629,6 +1633,42 @@ export type OpenCodeSelectionSnapshot = {
   target: { id: string; name: string; provider: string; variants: string[] } | null;
   variants: string[];
   menu: { title: string; filterDigest: string; rows: { label: string; selected: boolean }[] } | null;
+};
+
+//----------------- OPENCODE NATIVE TERMINAL RUNTIME ------------
+
+/** Bounded running native work from the owned route's process-local session family. `owner` is a native session ID. */
+export type OpenCodeBackgroundTask = {
+  id: string;
+  kind: 'shell' | 'subagent' | 'script';
+  owner: string;
+  title: string;
+  startedAt: number | null;
+  toolUseId: string | null;
+};
+
+/** The exact CLI-native model used by a turn or currently selected in the owned composer. */
+export type OpenCodeNativeModel = { providerID: string; modelID: string; variant: string | null };
+
+/** Sanitized details of the producer's latest terminal execution event, retained past a ring gap. */
+export type OpenCodeExecution = {
+  outcome: 'succeeded' | 'failed' | 'interrupted';
+  at: number | null;
+  seq: number;
+  userId: string | null;
+  model: OpenCodeNativeModel | null;
+  agent: string | null;
+  failure: { type: string; status?: number; retryAfterMs?: number } | null;
+};
+
+/** Confirmed native work from a fresh owned sample. Overflow keeps the route active without offering a row-specific control. */
+export type OpenCodeRuntimeSnapshot = {
+  launchedAt: number;
+  pending: number;
+  work: OpenCodeBackgroundTask[];
+  overflow: boolean;
+  nativeRetry: { attempt: number; at: number } | null;
+  execution: OpenCodeExecution | null;
 };
 
 // ---------------------------

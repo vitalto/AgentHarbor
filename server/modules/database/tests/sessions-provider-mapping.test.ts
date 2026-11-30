@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { closeConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
+import { openCodeDb } from '@/modules/database/repositories/opencode.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -129,5 +130,36 @@ test('legacy provider-keyed rows stay resolvable through both lookups', async ()
 
     assert.equal(sessionsDb.getSessionById('legacy-1')?.provider, 'claude');
     assert.equal(sessionsDb.getSessionByProviderSessionId('legacy-1')?.session_id, 'legacy-1');
+  });
+});
+
+test('database restart preserves an unbound OpenCode chat for its first native user receipt', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('unbound-open-code', 'opencode', '/workspace/demo');
+    sessionsDb.createAppSession('old-self-mapping', 'opencode', '/workspace/demo');
+    sessionsDb.assignProviderSessionId('old-self-mapping', 'old-self-mapping');
+    sessionsDb.createAppSession('bound-open-code', 'opencode', '/workspace/demo');
+    sessionsDb.assignProviderSessionId('bound-open-code', 'ses_exact');
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('unbound-open-code')?.provider_session_id, null);
+    assert.equal(sessionsDb.getSessionById('old-self-mapping')?.provider_session_id, null);
+    assert.equal(sessionsDb.getSessionById('bound-open-code')?.provider_session_id, 'ses_exact');
+  });
+});
+
+test('a native OpenCode failure is claimed once across database restart', async () => {
+  await withIsolatedDatabase(async () => {
+    const id = 'retry-open-code';
+    sessionsDb.createAppSession(id, 'opencode', '/workspace/demo');
+    assert.equal(openCodeDb.claimRetry(id, 'ses_exact', 'generation', 4, 1, 25, 'digest'), true);
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(openCodeDb.claimRetry(id, 'ses_exact', 'generation', 4, 1, 25, 'digest'), false);
+    assert.equal(openCodeDb.claimRetry(id, 'ses_exact', 'generation', 3, 1, 24, 'old'), false);
+    openCodeDb.acceptRetry(id, 'generation', 4, 'msg_receipt');
+    assert.equal(openCodeDb.retry(id)?.retry_user_id, 'msg_receipt');
+    assert.equal(openCodeDb.claimRetry(id, 'ses_exact', 'generation', 5, 2, 34, 'next'), true);
+    assert.equal(openCodeDb.retry(id)?.retry_user_id, null);
   });
 });

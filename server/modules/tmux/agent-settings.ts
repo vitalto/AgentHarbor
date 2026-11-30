@@ -5,9 +5,9 @@ import { AppError } from '@/shared/utils.js';
 export type AgentSettings = {
   /** Idle agent windows close after this many minutes without activity; 0 keeps them open. */
   idleCloseMinutes: number;
-  /** Copies of pasted files made for a Windows Claude are deleted after this many days. */
+  /** Stale staged copies for Windows Claude and managed OpenCode are deleted after this many days. */
   attachmentRetentionDays: number;
-  /** A resting agent is reminded of a background command after this many minutes, then after doubling gaps; 0 never. */
+  /** A resting agent is reminded of supported background work after this many minutes, then after doubling gaps; 0 never. */
   backgroundReminderMinutes: number;
   /** A turn that died on a network or API server error is continued up to this many times in a row; 0 never. */
   apiErrorRetryAttempts: number;

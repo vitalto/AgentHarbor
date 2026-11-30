@@ -330,8 +330,25 @@ export async function sendWithoutSocket(
 // WebSocket and HTTP share one FIFO. Keep the reservation through native completion,
 // but resolve each caller as soon as the TUI acknowledges its exact user row.
 const openCodeQueues = new Map<string, Array<() => Promise<void>>>();
+const openCodeRuntimeInputs = new Map<string, Promise<void>>();
 const openCodePendingIds = new Map<string, { viewers: Set<WebSocket>; result: Promise<SocketlessSendResult>; track(signal?: AbortSignal): void }>();
 const OPEN_CODE_QUEUE_WAIT_MS = 120_000;
+
+/** Server Runtime treats an admitted Chat or CLI follow-up as live work even before the TUI receives it. */
+export function hasQueuedOpenCodeWork(sessionId: string): boolean {
+  return openCodeQueues.has(sessionId);
+}
+
+/** Server Runtime shares terminal input priority with the user FIFO. A follow-up already admitted wins. */
+export async function runUnqueuedOpenCodeAction(sessionId: string, action: () => Promise<boolean>): Promise<boolean> {
+  if (hasQueuedOpenCodeWork(sessionId) || openCodeRuntimeInputs.has(sessionId)) return false;
+  let release!: () => void;
+  openCodeRuntimeInputs.set(sessionId, new Promise<void>(resolve => { release = resolve; }));
+  try { return await action(); } finally {
+    openCodeRuntimeInputs.delete(sessionId);
+    release();
+  }
+}
 
 async function drainOpenCodeQueue(sessionId: string, queue: Array<() => Promise<void>>) {
   while (queue.length) await queue.shift()!();
@@ -426,6 +443,8 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
   };
   const work = async () => {
     try {
+      const automation = openCodeRuntimeInputs.get(sessionId);
+      if (automation) await automation;
       const prepared = await openCodeTerminal.waitForInput(sessionId, controller.signal);
       clearTimeout(timer);
       dispatching = true;

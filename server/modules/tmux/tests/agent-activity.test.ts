@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   SUBAGENT_ACTIVE_WINDOW_MS,
   claudeProjectDirectoryName,
+  findOpenCodeUnfinishedWork,
   findUnfinishedWork,
 } from '@/modules/tmux/agent-activity.js';
 
@@ -28,6 +29,28 @@ test('a subagent counts as running while its transcript is still being written',
 
 test('a resting agent without subagents has finished', () => {
   assert.equal(findUnfinishedWork(resting, null, now), null);
+});
+
+test('only an idle OpenCode route with current storage and no remaining work counts as finished', () => {
+  const runtime = { launchedAt: now - 60_000, nativeRetry: null, execution: null, pending: 0, work: [], overflow: false };
+  const restingOpenCode = { runtime, activity: 'idle' as const, emptyComposer: true, timeBusy: now - 200, timeIdle: now - 100,
+    appBusy: false, awaitingRetry: false };
+  const task = { id: 'one', owner: 'ses_1', title: 'hold', startedAt: now - 100, toolUseId: null };
+  const find = (overrides: Partial<Parameters<typeof findOpenCodeUnfinishedWork>[0]> = {}) =>
+    findOpenCodeUnfinishedWork({ ...restingOpenCode, ...overrides });
+  assert.equal(find(), null);
+  assert.equal(find({ runtime: null }), 'unknown');
+  assert.equal(find({ activity: 'unknown' }), 'unknown');
+  assert.equal(find({ timeBusy: now }), 'turn', 'current native time_busy supersedes a previous idle');
+  assert.equal(find({ activity: 'active' }), 'turn');
+  assert.equal(find({ activity: 'waiting' }), 'waiting');
+  assert.equal(find({ emptyComposer: false }), 'waiting');
+  assert.equal(find({ appBusy: true }), 'turn');
+  assert.equal(find({ runtime: { ...runtime, pending: 1 } }), 'turn');
+  assert.equal(find({ runtime: { ...runtime, nativeRetry: { at: now + 60_000, attempt: 2 } } }), 'api-retry');
+  assert.equal(find({ awaitingRetry: true }), 'api-retry');
+  assert.equal(find({ runtime: { ...runtime, work: [{ ...task, kind: 'shell' }] } }), 'background-command');
+  assert.equal(find({ runtime: { ...runtime, work: [{ ...task, kind: 'subagent' }] } }), 'subagent');
 });
 
 test('transcript directories are named after the cwd with every non-alphanumeric character as a dash', () => {

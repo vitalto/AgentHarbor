@@ -267,10 +267,18 @@ export const sessionsService = {
       });
     }
 
-    for (const { session, activity } of await openCodeTerminal.list()) {
-      if (runningById.has(session.session_id) || activity === 'idle') continue;
-      entries.push({ sessionId: session.session_id, provider: 'opencode', terminalOnly: true, lastSeq: 0,
-        statusText: activity, ...(activity !== 'active' && { canInterrupt: false as const }) });
+    for (const { session, activity, work } of await openCodeTerminal.list()) {
+      const tasks = work.map(task => ({ taskId: task.id, toolUseId: task.toolUseId ?? task.id,
+        taskType: task.kind === 'subagent' ? 'local_agent' : 'local_bash',
+        description: task.title || task.kind, startedAt: task.startedAt ?? Date.now() }));
+      const active = runningById.get(session.session_id);
+      if (active) {
+        if (tasks.length) active.tasks = tasks;
+      } else if (activity !== 'idle' || tasks.length) {
+        entries.push({ sessionId: session.session_id, provider: 'opencode', terminalOnly: true, lastSeq: 0,
+          statusText: activity, ...(activity !== 'active' && { canInterrupt: false as const }),
+          ...(tasks.length > 0 && { tasks }), ...(activity === 'idle' && { background: true as const }) });
+      }
     }
     return entries;
   },
@@ -633,6 +641,12 @@ export const sessionsService = {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
       throw new AppError(`Session "${sessionId}" was not found.`, { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    if (session.provider === 'opencode') {
+      return (await openCodeTerminal.listWork(sessionId)).filter(task => task.kind === 'shell').map(task => ({
+        taskId: task.id, toolUseId: task.toolUseId ?? task.id, status: 'running', command: task.title,
+        startedAt: task.startedAt ?? Date.now(), canStop: task.canStop,
+      }));
     }
     if (session.provider !== 'claude' || !session.jsonl_path || !session.provider_session_id) {
       return [];

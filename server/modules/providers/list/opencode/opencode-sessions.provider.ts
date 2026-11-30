@@ -3,7 +3,7 @@ import { resolveOpenCodeProfile, type OpenCodeProfile } from '@/modules/tmux/ind
 import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
 import { isImageAttachmentDescriptor, normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 import type { IProviderSessions, IProviderSessionSynchronizer } from '@/shared/interfaces.js';
-import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
+import type { FetchHistoryOptions, NormalizedMessage, SessionSubagent, SubagentActivity, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, readObjectRecord, sliceTailPage } from '@/shared/utils.js';
 
 const record = (value: unknown) => readObjectRecord(value) ?? {};
@@ -33,6 +33,44 @@ function outputText(output: unknown): string {
 
 /** Converts native v2 history into stable rows shared by the read-only transcript and TUI event stream. */
 export class OpenCodeSessions implements IProviderSessions {
+  async listSubagents(sessionId: string): Promise<SessionSubagent[]> {
+    const { openCodeTerminal } = await import('./opencode-runtime.provider.js');
+    return (await openCodeTerminal.listWork(sessionId)).filter(task => task.kind === 'subagent').map(task => ({
+      agentId: task.id, description: task.title || undefined, background: true, running: true, canStop: task.canStop,
+      startedAt: task.startedAt === null ? null : new Date(task.startedAt).toISOString(),
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  async readSubagentActivity(sessionId: string, agentId: string): Promise<WorkflowAgentActivity | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session?.provider_session_id || !/^ses_[\w-]+$/.test(agentId)) return null;
+    const store = createOpenCodeSessionStore(await openCodeProfileFor(sessionId, session.project_path ?? undefined, { readOnly: true }));
+    const child = await store.readSession(agentId);
+    if (!child.ok || child.value?.parentId !== session.provider_session_id) return null;
+    const { value } = child;
+    const messages = await store.readMessages(agentId, { limit: 250 });
+    const activity: SubagentActivity[] = [];
+    const tools = new Map<string, SubagentActivity>();
+    if (messages.ok) for (const raw of messages.value.messages) {
+      for (const row of this.normalizeMessage(raw, sessionId)) {
+        if (row.role === 'assistant' && (row.kind === 'text' || row.kind === 'thinking')) {
+          activity.push({ kind: row.kind, timestamp: row.timestamp, content: row.content });
+        } else if (row.kind === 'tool_use' && row.toolId) {
+          const tool: SubagentActivity = { kind: 'tool', timestamp: row.timestamp, toolId: row.toolId, toolName: row.toolName, toolInput: row.toolInput };
+          activity.push(tool);
+          tools.set(row.toolId, tool);
+        } else if (row.kind === 'tool_result' && row.toolId) {
+          const tool = tools.get(row.toolId);
+          if (tool && row.toolResult) tool.toolResult = row.toolResult;
+        }
+      }
+    }
+    const status = (value.timeBusy ?? 0) > (value.timeIdle ?? 0) ? 'running'
+      : value.idleOutcome === 'succeeded' ? 'completed' : value.idleOutcome === 'failed' ? 'failed' : 'stopped';
+    return { agent: { id: agentId, label: value.title ?? undefined, status }, activity: activity.slice(-100), activityCount: activity.length };
+  }
+
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[] {
     const row = record(raw);
     if (!sessionId || typeof row.id !== 'string') return [];

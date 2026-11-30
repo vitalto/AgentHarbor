@@ -111,8 +111,14 @@ export async function sweepIdleAgents(listCodexThreads = listCodexLiveThreads, i
   return closed;
 }
 
-/** The server supplies tracked Codex runs so a quiet tool never looks like an unattended panel. */
-export function startIdleReaper(isCodexRunActive: (providerSessionId: string) => boolean): void {
-  setInterval(() => void sweepIdleAgents(listCodexLiveThreads, isCodexRunActive)
-    .catch((error) => console.error('[AgentHarbor] idle sweep failed', error)), SWEEP_INTERVAL_MS).unref();
+/** Server injects tracked Codex runs and OpenCode maintenance, which also handles retention when idle close is disabled. */
+export function startIdleReaper(isCodexRunActive: (providerSessionId: string) => boolean, sweepOpenCode: () => Promise<void>): void {
+  let sweeping = false;
+  setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void Promise.allSettled([sweepIdleAgents(listCodexLiveThreads, isCodexRunActive), sweepOpenCode()]).then(results => {
+      for (const result of results) if (result.status === 'rejected') console.error('[AgentHarbor] idle sweep failed', result.reason);
+    }).finally(() => { sweeping = false; });
+  }, SWEEP_INTERVAL_MS).unref();
 }

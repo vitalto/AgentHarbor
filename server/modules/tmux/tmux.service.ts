@@ -90,11 +90,12 @@ export function createTmuxService(options: { socketName?: string; session?: stri
     });
 
   /** How many attached clients (any session of the group, e.g. a phone on main or another browser) show this window. */
-  const countViewers = async (windowId: string): Promise<number> => {
+  const countViewers = async (windowId: string, strict = false): Promise<number> => {
     let output: string;
     try {
       output = await run(['list-sessions', '-F', `#{session_attached}${FIELD_SEPARATOR}#{window_id}`]);
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       return 0;
     }
     return output.split('\n').reduce((count, line) => {
@@ -118,11 +119,13 @@ export function createTmuxService(options: { socketName?: string; session?: stri
       }
     },
 
-    async listPanes(): Promise<AgentPane[]> {
+    async listPanes(strict = false, allSessions = false): Promise<AgentPane[]> {
       let output: string;
       try {
-        output = await run(['list-panes', '-s', '-t', `=${sessionName()}`, '-F', PANE_FORMAT]);
-      } catch {
+        output = await run(['list-panes', ...(allSessions ? ['-a'] : ['-s', '-t', `=${sessionName()}`]), '-F', PANE_FORMAT]);
+      } catch (error) {
+        // A missing managed session or socket is confirmed absence. An inaccessible tmux server is unknown.
+        if (strict && !/can't find session:|no server running on |error connecting to .*\(No such file or directory\)/i.test(String(error))) throw error;
         return [];
       }
       return output.split('\n').map(parsePaneLine).filter((pane): pane is AgentPane => pane !== null);

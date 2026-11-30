@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { readSelection } from './selection.js';
+import { readComposerAgent, readSelection } from './selection.js';
+import { trackRuntime } from './runtime.js';
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 function messageDigest(message) {
@@ -13,6 +14,7 @@ function messageDigest(message) {
 const eventTypes = [
   'session.created', 'session.inbox.enqueued', 'session.execution.started', 'session.execution.succeeded',
   'session.execution.failed', 'session.execution.interrupted', 'session.step.started', 'session.step.ended',
+  'session.retry.scheduled',
   'session.text.delta', 'session.reasoning.delta', 'session.tool.input.started', 'session.tool.called',
   'session.tool.success', 'session.tool.failed', 'permission.asked', 'permission.replied', 'form.created', 'form.replied',
 ];
@@ -47,19 +49,25 @@ export default {
     let lastUser = null;
     let receipt = null;
     let turn = null;
+    const runtime = trackRuntime(context);
     const write = (name, data) => {
       writeFileSync(join(dir, name + '.tmp'), data, { mode: 0o600 });
       renameSync(join(dir, name + '.tmp'), join(dir, name));
     };
-    function record(type, { data }) {
+    function record(type, event) {
+      const { data } = event;
       const sessionID = data.sessionID ?? data.form?.sessionID;
       const route = context.ui.router.current();
       const bound = resumed ?? firstSession;
       if (!sessionID || (bound && bound !== sessionID)) return;
       if (type === 'session.created' && homeSeen && !firstSession && created.size < 16) created.add(sessionID);
-      if (route.sessionID !== sessionID && !created.has(sessionID)) return;
+      if (route.sessionID !== sessionID && !created.has(sessionID)) {
+        // A bound turn can finish while the user is visiting another native route.
+        if (bound === sessionID) runtime.event(type, event, sessionID);
+        return;
+      }
       if (type === 'session.execution.started') turn = { sessionID, seq: cursor + 1 };
-      let payload = data;
+      let payload = runtime.event(type, event, sessionID);
       if (type === 'session.inbox.enqueued') {
         if (data.item?.type !== 'user' || typeof data.item.payload?.text !== 'string') return;
         receipt = { seq: cursor + 1, id: data.inboxID, sessionID, digest: messageDigest(data.item.payload) };
@@ -79,6 +87,7 @@ export default {
     let savedCursor = -1;
     let selectionChallenge;
     let selection = null;
+    let agent = null;
     function observe() {
       const route = context.ui.router.current();
       const sessionID = route.sessionID ?? null;
@@ -124,18 +133,20 @@ export default {
         }
       }
       const status = !scoped ? null : sessionID ? session.status(sessionID) : route.type === 'home' ? 'idle' : null;
-      const activity = waiting || (draftDigest === null && (status === 'idle' || status === 'running')) ? 'waiting' : status === 'running' ? 'active'
+      const runtimeState = scoped ? runtime.snapshot(sessionID) : null;
+      const activity = waiting || (draftDigest === null && (status === 'idle' || status === 'running')) ? 'waiting' : status === 'running' || runtimeState?.nativeRetry ? 'active'
         : status === 'idle' ? 'idle' : 'unknown';
       let challenge;
       try { challenge = readFileSync(join(dir, 'request'), 'utf8'); } catch { return; }
       const model = scoped ? context.ui.model.current() : null;
       if (selectionChallenge !== challenge || !scoped) {
         selection = scoped ? readSelection(context, focused, model, challenge) : null;
+        agent = scoped && draftDigest !== null ? selection?.agent ?? readComposerAgent(context, focused) : null;
         selectionChallenge = scoped ? challenge : undefined;
       }
       const state = { generation, paneId, pid: process.pid, cwd: context.location.directory, route: route.type, sessionID,
         routeEpoch, firstSession, editor: draftDigest === null ? null : { y: focused.y, height: focused.height }, draft: draftDigest, activity, dialog, focused: scoped ? focused?.id ?? null : null, lastUser, receipt, challenge, cursor, turn: sessionID && turn?.sessionID === sessionID ? turn.seq : null,
-        selection,
+        selection, agent: draftDigest === null ? null : agent, runtime: runtimeState,
         model: model ? { providerID: model.providerID, modelID: model.modelID, variant: model.variant ?? null } : null };
       const serialized = JSON.stringify(state);
       if (savedCursor !== cursor) {

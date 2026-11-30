@@ -43,8 +43,8 @@ export type ShutdownWhenIdleDependencies<TAgent> = {
 export type ShutdownWhenIdle<TAgent> = ReturnType<typeof createShutdownWhenIdle<TAgent>>;
 
 /**
- * One-shot, like a sleep timer: once armed, waits until no Claude process has
- * a turn, a background command or a running subagent for the quiet period,
+ * One-shot, like a sleep timer: once armed, waits until each watched agent is
+ * confirmed idle for the quiet period,
  * then asks the OS to power off and disarms itself. The arm lives only in
  * memory, so a server restart drops it.
  */
@@ -100,21 +100,22 @@ export function createShutdownWhenIdle<TAgent>({
     if (!arm) {
       return;
     }
-    const armedBy = arm.armedBy;
+    const checkedArm = arm;
     const found = await findUnfinishedAgents();
-    if (!arm) {
+    if (arm !== checkedArm) {
       return;
     }
     const checkTime = now();
     unfinishedAgents = found;
     checkedAt = checkTime;
+    lastError = null;
     if (found.length > 0) {
       idleSince = null;
       return;
     }
     idleSince ??= checkTime;
     if (checkTime - idleSince >= quietPeriodMs) {
-      await startShutdown(armedBy);
+      await startShutdown(checkedArm.armedBy);
     }
   }
 
@@ -122,6 +123,7 @@ export function createShutdownWhenIdle<TAgent>({
   function check(): Promise<void> {
     checkInFlight ??= runCheck()
       .catch((error: unknown) => {
+        idleSince = null;
         lastError = (error as Error).message;
       })
       .finally(() => {

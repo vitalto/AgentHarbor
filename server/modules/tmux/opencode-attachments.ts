@@ -51,14 +51,21 @@ async function recoverLegacyManifest(filename: string, stage: Staging) {
   } finally { await handle.close(); }
 }
 
-/** The OpenCode terminal driver retains unfinished file mentions until the composer is empty or the pane closes. */
-export async function releaseOpenCodeAttachments(cwd: string, owner: string) {
+/** The OpenCode terminal driver retains unfinished file mentions until they are accepted, cleared or the pane closes. */
+export async function releaseOpenCodeAttachments(cwd: string, owner: string, options: { olderThan?: number } = {}) {
   const manifest = path.join(owner, 'attachments.json');
-  const raw = await fs.readFile(manifest, 'utf8').catch((error: NodeJS.ErrnoException) => {
+  const handle = await fs.open(manifest, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
     return null;
   });
-  if (!raw) return;
+  if (!handle) return;
+  let raw: string;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 64 * 1024) throw Error('Invalid OpenCode attachment journal.');
+    if (options.olderThan !== undefined && stat.mtimeMs > options.olderThan) return;
+    raw = await handle.readFile('utf8');
+  } finally { await handle.close(); }
   const [header, ...records] = raw.split('\n');
   const stage: Staging = JSON.parse(header);
   // Only a newline-terminated journal entry has committed. An interrupted append leaves the previous entry intact.
