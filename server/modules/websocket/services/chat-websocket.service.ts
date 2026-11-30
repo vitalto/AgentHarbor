@@ -296,6 +296,7 @@ export async function sendWithoutSocket(
   userId: string | number | null,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
+  signal?: AbortSignal,
 ): Promise<SocketlessSendResult> {
   const sessionId = readRequiredSessionId(data);
   if (!sessionId) {
@@ -306,7 +307,7 @@ export async function sendWithoutSocket(
     return target;
   }
 
-  if (target.provider === 'opencode') return queueOpenCodeSend(null, userId, target, data, dependencies);
+  if (target.provider === 'opencode') return queueOpenCodeSend(null, userId, target, data, dependencies, signal);
 
   if (chatRunRegistry.isProcessing(sessionId)) {
     const content = typeof data.content === 'string' ? data.content : '';
@@ -320,16 +321,24 @@ export async function sendWithoutSocket(
   return { delivery: 'started' };
 }
 
-// The native composer only accepts idle input. Keep one FIFO per application conversation.
-const openCodeQueues = new Map<string, Promise<void>>();
-const openCodePendingIds = new Map<string, Set<WebSocket>>();
+// WebSocket and HTTP share one FIFO. Keep the reservation through native completion,
+// but resolve each caller as soon as the TUI acknowledges its exact user row.
+const openCodeQueues = new Map<string, Array<() => Promise<void>>>();
+const openCodePendingIds = new Map<string, { viewers: Set<WebSocket>; result: Promise<SocketlessSendResult>; track(signal?: AbortSignal): void }>();
+const OPEN_CODE_QUEUE_WAIT_MS = 120_000;
+
+async function drainOpenCodeQueue(sessionId: string, queue: Array<() => Promise<void>>) {
+  while (queue.length) await queue.shift()!();
+  openCodeQueues.delete(sessionId);
+}
 
 async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number | null,
-  target: ResolvedSendTarget, data: AnyRecord, dependencies: ChatWebSocketDependencies): Promise<SocketlessSendResult> {
+  target: ResolvedSendTarget, data: AnyRecord, dependencies: ChatWebSocketDependencies, signal?: AbortSignal): Promise<SocketlessSendResult> {
   const { sessionId } = target;
   const id = typeof data.clientMessageId === 'string' ? data.clientMessageId : null;
   const key = JSON.stringify([sessionId, id]);
-  const digest = openCodeInputDigest(typeof data.content === 'string' ? data.content : '');
+  const content = typeof data.content === 'string' ? data.content : '';
+  const digest = openCodeInputDigest(content);
   const reject = (error: string) => {
     if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId);
     return { code: 'INPUT_NOT_SUBMITTED', error };
@@ -343,31 +352,98 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
         if (ws) sendJson(ws, createNormalizedMessage({ kind: 'input_submitted', provider: 'opencode', sessionId, clientMessageId: id }));
         return { delivery: 'started' };
       }
-      const awaiting = openCodePendingIds.get(key);
-      if (awaiting) {
-        if (ws) awaiting.add(ws);
-        return { delivery: 'queued' };
+      const pending = openCodePendingIds.get(key);
+      if (pending) {
+        if (ws) pending.viewers.add(ws);
+        pending.track(signal);
+        return pending.result;
       }
       if (prior.generation) return reject('OpenCode has not confirmed the earlier submission.');
       openCodeDb.forgetUnsent(sessionId, id);
     }
     if (!openCodeDb.admit(sessionId, id, digest)) return reject('This input ID is already reserved.');
-    openCodePendingIds.set(key, new Set());
   }
-  const previous = openCodeQueues.get(sessionId);
-  const task = (previous ?? Promise.resolve()).then(async () => {
-    const current = sessionsDb.getSessionById(sessionId);
-    if (!current) return;
-    await dispatchRun(ws, userId, sessionId, current, data, dependencies);
-  }).catch(error => { reject(error instanceof Error ? error.message : 'OpenCode input failed.'); }).finally(() => {
-    if (id) {
-      if (!openCodeDb.input(sessionId, id)?.generation) openCodeDb.forgetUnsent(sessionId, id);
-      openCodePendingIds.delete(key);
+
+  let finish!: (result: SocketlessSendResult) => void;
+  const result = new Promise<SocketlessSendResult>(resolve => { finish = resolve; });
+  const viewers = new Set<WebSocket>();
+  const existing = openCodeQueues.get(sessionId);
+  const queue = existing ?? [];
+  const controller = new AbortController();
+  const interests = new Set<AbortSignal>();
+  let persistentClient = false;
+  let dispatching = false;
+  const onDisconnect = () => {
+    if (!dispatching && !persistentClient && [...interests].every(interest => interest.aborted)) {
+      cancel('OpenCode input cancelled before submission because the HTTP caller disconnected.');
     }
-    if (openCodeQueues.get(sessionId) === task) openCodeQueues.delete(sessionId);
-  });
-  openCodeQueues.set(sessionId, task);
-  return { delivery: previous ? 'queued' : 'started' };
+  };
+  const track = (interest?: AbortSignal) => {
+    if (dispatching) return;
+    if (!interest) { persistentClient = true; return; }
+    interests.add(interest);
+    interest.addEventListener('abort', onDisconnect, { once: true });
+    if (interest.aborted) onDisconnect();
+  };
+  const stopTracking = () => {
+    for (const interest of interests) interest.removeEventListener('abort', onDisconnect);
+    interests.clear();
+  };
+  const cleanup = () => {
+    if (!id) return;
+    if (!openCodeDb.input(sessionId, id)?.generation) openCodeDb.forgetUnsent(sessionId, id);
+    openCodePendingIds.delete(key);
+  };
+  const failed = (message: string) => {
+    for (const viewer of viewers) if (viewer !== ws) sendProtocolError(viewer, 'INPUT_NOT_SUBMITTED', message, sessionId);
+    finish(reject(message));
+  };
+  const work = async () => {
+    try {
+      const prepared = await openCodeTerminal.waitForInput(sessionId, controller.signal);
+      clearTimeout(timer);
+      dispatching = true;
+      stopTracking();
+      const current = sessionsDb.getSessionById(sessionId);
+      if (!current) throw Error('OpenCode conversation was removed.');
+      let accepted = false;
+      const run = await dispatchRun(ws, userId, sessionId, current, data, dependencies, {
+        preparedOpenCodeWindow: () => prepared.holder,
+        notifyOpenCodeReceipt: () => {
+          accepted = true;
+          finish({ delivery: prepared.waited || existing ? 'queued' : 'started' });
+        },
+      });
+      if (!accepted) failed(run.error ?? 'OpenCode did not confirm the submission.');
+    } catch (error) {
+      failed(controller.signal.aborted ? String(controller.signal.reason) : error instanceof Error ? error.message : 'OpenCode input failed.');
+    } finally {
+      clearTimeout(timer);
+      stopTracking();
+      cleanup();
+    }
+  };
+  const cancel = (reason: string) => {
+    if (dispatching || controller.signal.aborted) return;
+    controller.abort(reason);
+    const index = queue.indexOf(work);
+    if (index >= 0) {
+      clearTimeout(timer);
+      queue.splice(index, 1);
+      failed(reason);
+      stopTracking();
+      cleanup();
+    }
+  };
+  const timer = setTimeout(() => cancel('Timed out waiting for the OpenCode composer before submission.'), OPEN_CODE_QUEUE_WAIT_MS);
+  if (id) openCodePendingIds.set(key, { viewers, result, track });
+  queue.push(work);
+  track(signal);
+  if (!existing) {
+    openCodeQueues.set(sessionId, queue);
+    void drainOpenCodeQueue(sessionId, queue);
+  }
+  return result;
 }
 
 /**
@@ -435,11 +511,12 @@ async function dispatchRun(
     clientMessageId: data.clientMessageId,
     onInputSubmitted: () => {
       if (provider === 'opencode' && typeof data.clientMessageId === 'string') {
-        for (const waiting of openCodePendingIds.get(JSON.stringify([sessionId, data.clientMessageId])) ?? []) {
+        for (const waiting of openCodePendingIds.get(JSON.stringify([sessionId, data.clientMessageId]))?.viewers ?? []) {
           if (waiting.readyState === WS_OPEN_STATE) run.writer.updateWebSocket(waiting);
         }
       }
       acknowledgeSubmittedInput(run, data.clientMessageId);
+      extraRuntimeOptions.notifyOpenCodeReceipt?.();
     },
     // Attachments are re-validated server-side: only direct children of the
     // global upload store may reach provider runtimes or their file tools.
@@ -630,10 +707,11 @@ async function handleChatSubscribe(
     // Live tmux session: stream what Claude does there (even when typed elsewhere) to this socket.
     dependencies.terminal?.watch(sessionId, ws);
 
-    const run = chatRunRegistry.getRun(sessionId);
     const native = sessionsDb.getSessionById(sessionId)?.provider === 'opencode';
     const activity = native ? await openCodeTerminal.activity(sessionId) : undefined;
-    const isProcessing = chatRunRegistry.isProcessing(sessionId) || activity === 'active' || activity === 'waiting';
+    const run = chatRunRegistry.getRun(sessionId);
+    const appRunActive = run?.status === 'running';
+    const isProcessing = appRunActive || activity === 'active' || activity === 'waiting';
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -641,7 +719,7 @@ async function handleChatSubscribe(
     // keeps producing events through the same writer (task progress, the
     // turn the CLI pushes when a task reports), so a tab opened during that
     // work attaches too; the registry keeps the run while the work lasts.
-    if (isProcessing || dependencies.runtime.hasBackgroundWork(sessionId)) {
+    if (appRunActive || dependencies.runtime.hasBackgroundWork(sessionId)) {
       chatRunRegistry.attachConnection(sessionId, ws);
     }
 
@@ -653,7 +731,7 @@ async function handleChatSubscribe(
       kind: 'chat_subscribed',
       sessionId,
       isProcessing,
-      lastSeq: run?.lastSeq ?? 0,
+      lastSeq: native && !appRunActive ? 0 : run?.lastSeq ?? 0,
       pendingPermissions,
       ...(activity && { activity, canInterrupt: activity === 'active' }),
       submittedInputIds: native ? openCodeDb.accepted(sessionId) : run?.events.filter(event => event.kind === 'input_submitted').map(event => event.clientMessageId) ?? [],
@@ -664,7 +742,7 @@ async function handleChatSubscribe(
     // are fully persisted to the provider transcript and served over REST —
     // replaying them (e.g. after a page reload where the client's lastSeq is
     // 0) would duplicate messages the history fetch already returned.
-    if (isProcessing) {
+    if (appRunActive) {
       for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
         sendJson(ws, event);
       }

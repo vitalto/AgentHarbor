@@ -33,6 +33,9 @@ export function createChatRouter(dependencies: ChatWebSocketDependencies): expre
     if (clientMessageId !== undefined && (typeof clientMessageId !== 'string' || !clientMessageId || clientMessageId.length > 128)) {
       throw new AppError('Invalid client message ID.', { code: 'INVALID_CLIENT_MESSAGE_ID', statusCode: 400 });
     }
+    const connection = new AbortController();
+    const disconnect = () => connection.abort();
+    response.once('close', disconnect);
     const result = await sendWithoutSocket(
       (request as AuthenticatedRequest).user?.id ?? null,
       {
@@ -42,7 +45,9 @@ export function createChatRouter(dependencies: ChatWebSocketDependencies): expre
         options: { model: readOptionalString(body.model), effort: readOptionalString(body.effort) },
       },
       dependencies,
-    );
+      connection.signal,
+    ).finally(() => response.off('close', disconnect));
+    if (response.destroyed) return;
     if ('code' in result) {
       throw new AppError(result.error, { code: result.code, statusCode: STATUS_BY_ERROR_CODE[result.code] ?? 400 });
     }

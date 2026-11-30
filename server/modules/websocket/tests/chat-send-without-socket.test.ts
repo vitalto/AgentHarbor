@@ -9,7 +9,7 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
 import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
-import { openCodeInputDigest } from '@/modules/providers/index.js';
+import { openCodeInputDigest, openCodeTerminal } from '@/modules/providers/index.js';
 import { createChatRouter } from '@/modules/websocket/chat.routes.js';
 import { AppError } from '@/shared/utils.js';
 import { sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
@@ -129,5 +129,61 @@ test('HTTP retries resolve the existing native input receipt without submitting 
       assert.equal((await send('different')).status, 409);
       assert.deepEqual(recorded.runs, []);
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+});
+
+test('OpenCode socketless admission waits for a verified native receipt and preserves FIFO across retries', async t => {
+  await withSession({ busy: false }, async (_recorded, dependencies) => {
+    const id = 'native-fifo';
+    sessionsDb.createAppSession(id, 'opencode', '/fixture');
+    let ready!: () => void;
+    const nativeIdle = new Promise<void>(resolve => { ready = resolve; });
+    t.mock.method(openCodeTerminal, 'waitForInput', async () => {
+      await nativeIdle;
+      return { holder: {}, waited: true };
+    });
+    let finishTurn!: () => void;
+    const held = new Promise<void>(resolve => { finishTurn = resolve; });
+    const commands: string[] = [];
+    dependencies.runtime.run = async (_provider, command, options) => {
+      commands.push(command);
+      options.onInputSubmitted();
+      if (command === 'first') await held;
+    };
+    const send = (content: string) => sendWithoutSocket(1, { sessionId: id, content, clientMessageId: content }, dependencies);
+    const first = send('first');
+    const retry = send('first');
+    const second = send('second');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(commands, []);
+    ready();
+    assert.deepEqual(await Promise.all([first, retry]), [{ delivery: 'queued' }, { delivery: 'queued' }]);
+    assert.deepEqual(commands, ['first']);
+    finishTurn();
+    assert.deepEqual(await second, { delivery: 'queued' });
+    assert.deepEqual(commands, ['first', 'second']);
+    await new Promise(resolve => setImmediate(resolve));
+  });
+});
+
+test('disconnecting the last HTTP waiter removes an unsubmitted OpenCode reservation', async t => {
+  await withSession({ busy: false }, async (recorded, dependencies) => {
+    const id = 'disconnected-fifo';
+    sessionsDb.createAppSession(id, 'opencode', '/fixture');
+    t.mock.method(openCodeTerminal, 'waitForInput', async (_id: string, signal: AbortSignal) => {
+      await once(signal, 'abort');
+      signal.throwIfAborted();
+    });
+    const data = { sessionId: id, content: 'queued', clientMessageId: 'abandoned' };
+    const first = new AbortController();
+    const second = new AbortController();
+    const a = sendWithoutSocket(1, data, dependencies, first.signal);
+    const b = sendWithoutSocket(1, data, dependencies, second.signal);
+    first.abort();
+    assert.ok(openCodeDb.input(id, 'abandoned'));
+    second.abort();
+    assert.ok((await Promise.all([a, b])).every(result => 'code' in result && result.code === 'INPUT_NOT_SUBMITTED'));
+    assert.equal(openCodeDb.input(id, 'abandoned'), undefined);
+    assert.deepEqual(recorded.runs, []);
   });
 });

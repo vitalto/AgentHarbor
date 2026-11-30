@@ -11,7 +11,7 @@ import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.j
 type Holder = Awaited<ReturnType<typeof openCodeWindows.ensure>>;
 type Observation = Awaited<ReturnType<typeof openCodeWindows.observe>>;
 type Viewer = { readyState: number; send(data: string): void };
-type Stream = { generation: string; cursor: number; activity?: Observation['activity']; rows: Map<string, NormalizedMessage> };
+type Stream = { generation: string; cursor: number; activity?: Observation['activity']; damagedTurn?: number | null; rows: Map<string, NormalizedMessage> };
 
 function target(appId: string) {
   const row = sessionsDb.getSessionById(appId);
@@ -28,14 +28,28 @@ async function bind(holder: Holder, nativeId: string) {
   openCodeDb.bind(profile.toLocalPath(profile.paths.database), nativeId, holder.appId);
 }
 
-async function getWindow(id: string, ensure: boolean) {
+// Closed historical chats remain subscribed. Share a passive discovery pass across their watchers.
+let passivePanes: { expires: number; ids: Promise<string[]> } | undefined;
+function watchedPaneIds() {
+  if (!passivePanes || passivePanes.expires <= Date.now()) {
+    passivePanes = { expires: Date.now() + 1000, ids: openCodeWindows.listAppIds() };
+  }
+  return passivePanes.ids;
+}
+
+async function getWindow(id: string, ensure: boolean, ownedIds?: string[]) {
   const current = target(id);
-  if (ensure || current.sessionId) {
+  if (ensure) {
     const profile = await openCodeProfileFor(id, current.cwd);
-    if (ensure) openCodeDb.claimProfile(id, profile.toLocalPath(profile.paths.database));
+    openCodeDb.claimProfile(id, profile.toLocalPath(profile.paths.database));
+  } else if (!(ownedIds ?? await openCodeWindows.listAppIds()).includes(id)) {
+    return null;
   }
   const holder = ensure ? await openCodeWindows.ensure(current) : await openCodeWindows.find(current);
-  if (holder?.sessionId) await bind(holder, holder.sessionId);
+  if (holder?.sessionId) {
+    if (!ensure) await openCodeProfileFor(id, current.cwd);
+    await bind(holder, holder.sessionId);
+  }
   return holder;
 }
 
@@ -45,11 +59,15 @@ function state(generation = '', cursor = 0): Stream {
 
 function applyEvents(appId: string, stream: Stream, observation: Observation, send: (msg: NormalizedMessage) => void) {
   const base = { sessionId: appId, provider: 'opencode' as const };
+  if (stream.damagedTurn !== observation.turn) delete stream.damagedTurn;
+  if (observation.gap && (!observation.turn || (observation.events[0]?.seq ?? Infinity) > observation.turn)) {
+    stream.damagedTurn = observation.turn;
+  }
   for (const event of observation.events) {
     const { data, type } = event;
     if (event.seq < (observation.turn ?? 0) || typeof data.assistantMessageID !== 'string') continue;
     if (type === 'session.text.delta' || type === 'session.reasoning.delta') {
-      if (typeof data.delta !== 'string' || typeof data.ordinal !== 'number') continue;
+      if (stream.damagedTurn !== undefined || typeof data.delta !== 'string' || typeof data.ordinal !== 'number') continue;
       const id = `${data.assistantMessageID}:${data.ordinal}`;
       const content = (stream.rows.get(id)?.content ?? '') + data.delta;
       const row = createNormalizedMessage({ ...base, id, role: 'assistant', kind: type === 'session.text.delta' ? 'text' : 'thinking', content, text: content });
@@ -76,6 +94,9 @@ function applyEvents(appId: string, stream: Stream, observation: Observation, se
   if (observation.activity !== stream.activity && observation.activity !== 'idle') {
     send(createNormalizedMessage({ ...base, kind: 'status', text: observation.activity, canInterrupt: observation.activity === 'active' }));
   }
+  if (observation.activity === 'idle' && stream.activity === 'unknown') {
+    send(createNormalizedMessage({ ...base, kind: 'status', text: 'idle', canInterrupt: false }));
+  }
   stream.activity = observation.activity;
 }
 
@@ -97,21 +118,27 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
   while (watch.viewers.size && watches.get(id) === watch) {
     try {
       if (running.has(id)) { await delay(350); continue; }
-      watch.holder ??= await getWindow(id, false);
+      watch.holder ??= await getWindow(id, false, await watchedPaneIds());
       if (watch.holder) {
         const holder = watch.holder;
-        const snapshot = await openCodeWindows.observe(holder, watch.stream.cursor);
+        const changed = watch.stream.generation !== holder.generation;
+        const snapshot = await openCodeWindows.observe(holder, changed ? 0 : watch.stream.cursor);
+        if (snapshot.generation !== holder.generation) throw Error('OpenCode observer generation changed.');
         if (!holder.sessionId && snapshot.firstSession && snapshot.receipt?.sessionID === snapshot.firstSession) {
           watch.holder = await getWindow(id, false);
         }
-        const changed = watch.stream.generation !== snapshot.generation;
         const wasBusy = watch.stream.activity === 'active' || watch.stream.activity === 'waiting';
         if (changed || snapshot.gap) {
+          const previousActivity = watch.stream.activity;
           watch.stream = state(snapshot.generation);
+          watch.stream.activity = previousActivity;
         }
-        if (snapshot.activity !== 'idle' || !changed) applyEvents(id, watch.stream, snapshot, emit);
+        if (snapshot.activity !== 'idle' || !changed || watch.stream.activity === 'unknown') applyEvents(id, watch.stream, snapshot, emit);
         if (changed || snapshot.gap || snapshot.events.some(e => e.type === 'session.inbox.enqueued')) {
-          await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, emit);
+          await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, row => {
+            if (row.role === 'assistant') watch.stream.rows.set(row.id, row);
+            emit(row);
+          });
         }
         watch.stream.cursor = snapshot.cursor;
         watch.stream.activity = snapshot.activity;
@@ -124,6 +151,10 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
           emit(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: failed ? 1 : 0, aborted }));
           watch.stream.rows.clear();
         }
+      } else if (watch.stream.activity && watch.stream.activity !== 'idle') {
+        emit(createNormalizedMessage({ provider: 'opencode', kind: 'status', sessionId: id, text: 'idle', canInterrupt: false }));
+        watch.stream = state();
+        watch.stream.activity = 'idle';
       }
     } catch {
       watch.holder = null;
@@ -136,6 +167,24 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
 
 /** Server and Shell gateway use the owned native pane for Terminal, reconnect observations and verified input. */
 export const openCodeTerminal = {
+  async waitForInput(id: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const holder = (await getWindow(id, true))!;
+    let waited = false;
+    for (;;) {
+      signal.throwIfAborted();
+      const native = await openCodeWindows.observe(holder, Number.MAX_SAFE_INTEGER);
+      signal.throwIfAborted();
+      if (native.draft !== null && native.draft !== openCodeInputDigest('')) throw Error('OpenCode has a manual draft.');
+      if (native.activity === 'idle') {
+        if (native.draft === null) throw Error('OpenCode composer is not focused.');
+        return { holder, waited };
+      }
+      if (native.activity !== 'active' && native.activity !== 'waiting') throw Error('OpenCode activity is unknown.');
+      waited = true;
+      await delay(200, undefined, { signal });
+    }
+  },
   async ensure(id: string) { return (await getWindow(id, true))!; },
   async close(id: string) {
     if (!(await openCodeWindows.listAppIds()).includes(id)) return false;
@@ -209,7 +258,9 @@ export const openCodeRuntime: IProviderRuntime = {
     running.add(id);
     try {
       if (options.attachments?.length) throw Error('Use the OpenCode Terminal for attachments.');
-      const holder = await openCodeTerminal.ensure(id);
+      // A prepared holder is supplied by the gateway after native queue admission only.
+      const holder: Holder = typeof options.preparedOpenCodeWindow === 'function'
+        ? options.preparedOpenCodeWindow() : await openCodeTerminal.ensure(id);
       const initial = await openCodeWindows.observe(holder);
       const stream = state(initial.generation, initial.cursor);
       const receipt = await openCodeWindows.send(holder, command, (beforeCursor) => {
