@@ -1,6 +1,7 @@
 import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
 import { resolveOpenCodeProfile, type OpenCodeProfile } from '@/modules/tmux/index.js';
 import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
+import { isImageAttachmentDescriptor, normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 import type { IProviderSessions, IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
 import { AppError, readObjectRecord, sliceTailPage } from '@/shared/utils.js';
@@ -83,8 +84,17 @@ export class OpenCodeSessions implements IProviderSessions {
     } while (after);
     const clients = openCodeDb.messageClients(sessionId);
     for (const message of messages) {
-      const clientId = clients.get(message.id);
-      if (message.role === 'user' && clientId) message.clientMessageId = clientId;
+      const accepted = clients.get(message.id);
+      if (message.role !== 'user' || !accepted) continue;
+      message.clientMessageId = accepted.client_id;
+      if (accepted.attachment_message) {
+        const original = JSON.parse(accepted.attachment_message);
+        const attachments = normalizeAttachmentDescriptors(original.attachments);
+        message.content = original.content;
+        message.images = attachments.filter(isImageAttachmentDescriptor);
+        message.files = attachments.filter(file => !isImageAttachmentDescriptor(file));
+        if (original.anonymous) delete message.clientMessageId;
+      }
     }
     const offset = Math.max(0, options.offset ?? 0);
     const limit = options.limit ?? null;

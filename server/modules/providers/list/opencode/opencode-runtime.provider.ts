@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
 import { openCodeWindows } from '@/modules/tmux/index.js';
 import { openCodeProfileFor, openCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
@@ -265,18 +266,19 @@ export const openCodeTerminal = {
 export const openCodeRuntime: IProviderRuntime = {
   async run(command, options, writer) {
     const id = String(options.sessionId);
-    const clientId = typeof options.clientMessageId === 'string' ? options.clientMessageId : null;
+    const clientId = options.openCodeReservationId ?? options.clientMessageId;
     const send = (msg: NormalizedMessage) => writer.send(msg);
     running.add(id);
     try {
-      if (options.attachments?.length) throw Error('Use the OpenCode Terminal for attachments.');
+      const attachments = normalizeAttachmentDescriptors(options.attachments);
+      const original = attachments.length ? JSON.stringify({ content: command, attachments, anonymous: !options.clientMessageId }) : undefined;
       // A prepared holder is supplied by the gateway after native queue admission only.
       const holder: Holder = typeof options.preparedOpenCodeWindow === 'function'
         ? options.preparedOpenCodeWindow() : await openCodeTerminal.ensure(id);
       const initial = await openCodeWindows.observe(holder);
       const receipt = await openCodeWindows.send(holder, command, (beforeCursor, receiptDigest) => {
-        if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor, receiptDigest);
-      });
+        if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor, receiptDigest, original);
+      }, attachments);
       const stream = state(holder.generation, receipt.receiptCursor);
       await bind(holder, receipt.sessionId);
       writer.setSessionId?.(receipt.sessionId);

@@ -44,9 +44,9 @@ export const openCodeDb = {
     getConnection().prepare('UPDATE opencode_inputs SET native_message_id=? WHERE app_id=? AND client_id=?').run(nativeId, appId, id);
   },
   messageClients(appId: string) {
-    const rows = getConnection().prepare('SELECT native_message_id, client_id FROM opencode_inputs WHERE app_id=? AND native_message_id IS NOT NULL')
-      .all(appId) as { native_message_id: string; client_id: string }[];
-    return new Map(rows.map(row => [row.native_message_id, row.client_id]));
+    const rows = getConnection().prepare('SELECT native_message_id, client_id, attachment_message FROM opencode_inputs WHERE app_id=? AND native_message_id IS NOT NULL')
+      .all(appId) as { native_message_id: string; client_id: string; attachment_message: string | null }[];
+    return new Map(rows.map(row => [row.native_message_id, row]));
   },
   accepted(appId: string) {
     return (getConnection().prepare('SELECT client_id FROM opencode_inputs WHERE app_id=? AND native_message_id IS NOT NULL').all(appId) as { client_id: string }[]).map(row => row.client_id);

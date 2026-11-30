@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import type { WebSocket } from 'ws';
@@ -335,11 +336,12 @@ async function drainOpenCodeQueue(sessionId: string, queue: Array<() => Promise<
 async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number | null,
   target: ResolvedSendTarget, data: AnyRecord, dependencies: ChatWebSocketDependencies, signal?: AbortSignal): Promise<SocketlessSendResult> {
   const { sessionId } = target;
-  const id = typeof data.clientMessageId === 'string' ? data.clientMessageId : null;
-  const key = JSON.stringify([sessionId, id]);
+  const clientId = typeof data.clientMessageId === 'string' ? data.clientMessageId : null;
   const content = typeof data.content === 'string' ? data.content : '';
   const options = data.options ?? {};
   const attachments = readVerifiedAttachments(options).all;
+  const id = clientId ?? (attachments.length ? randomUUID() : null);
+  const key = JSON.stringify([sessionId, id]);
   const selection = [options.model, options.effort, options.permissionMode].map(value =>
     typeof value === 'string' && value.trim() && value !== 'default' ? value : null);
   // Preserve the digest of legacy text-only receipts. A NUL cannot occur in a valid composer prompt.
@@ -349,7 +351,18 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
     if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId);
     return { code: 'INPUT_NOT_SUBMITTED', error };
   };
-  if (data.clientMessageId !== undefined && (!id || id.length > 128)) return reject('Invalid client message ID.');
+  if (data.clientMessageId !== undefined && (!clientId || clientId.length > 128)) return reject('Invalid client message ID.');
+  for (const field of ['attachments', 'images', 'files']) {
+    const submitted = options[field];
+    if (submitted === undefined) continue;
+    if (!Array.isArray(submitted)) return reject('Invalid OpenCode attachments.');
+    for (const item of submitted) {
+      const [descriptor] = normalizeAttachmentDescriptors([item]);
+      if (!descriptor || !attachments.some(file => file.path === descriptor.path)) {
+        return reject('Unavailable OpenCode attachment: ' + (descriptor?.name || descriptor?.path || field));
+      }
+    }
+  }
   if (id) {
     const prior = openCodeDb.input(sessionId, id);
     if (prior) {
@@ -414,6 +427,7 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
       if (!current) throw Error('OpenCode conversation was removed.');
       let accepted = false;
       const run = await dispatchRun(ws, userId, sessionId, current, data, dependencies, {
+        openCodeReservationId: id,
         preparedOpenCodeWindow: () => prepared.holder,
         notifyOpenCodeReceipt: () => {
           accepted = true;
