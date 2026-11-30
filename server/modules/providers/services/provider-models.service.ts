@@ -1,4 +1,5 @@
 import { providerModelsDb, sessionsDb } from '@/modules/database/index.js';
+import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -399,7 +400,11 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
     if (normalizedSessionId) {
       const recordedSelection = readRecordedSessionSelection(provider, normalizedSessionId);
-      if (recordedSelection?.model) {
+      if (provider === 'opencode' && recordedSelection) {
+        const observed = await openCodeTerminal.currentSelection(normalizedSessionId);
+        if (observed) return { provider, sessionId: normalizedSessionId, ...observed, source: 'provider' };
+      }
+      if (provider !== 'opencode' && recordedSelection?.model) {
         return {
           provider,
           sessionId: normalizedSessionId,
@@ -485,6 +490,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
     if (!normalizedSessionId) {
       return { model: null, effort: null };
+    }
+    if (provider === 'opencode' && readRecordedSessionSelection(provider, normalizedSessionId)) {
+      return openCodeTerminal.lastReply(normalizedSessionId);
     }
     const [providerCatalog, providerModel] = await Promise.all([
       getSessionCatalog(provider, normalizedSessionId),

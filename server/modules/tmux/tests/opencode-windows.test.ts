@@ -110,6 +110,9 @@ test('terminal binds the submitted native message, retains local edits, and reje
   assert.deepEqual(a, b);
   const prompt = 'Привет\n\n\t🙂  ';
   await assert.rejects(windows.send(a, 'bad\u001b[201~'), /control/i);
+  await assert.rejects(windows.send(a, 'must not reach the wrong model', undefined, undefined, { model: 'missing/model' }), /model|selection/i);
+  assert.equal(draft, '');
+  assert.deepEqual(keypresses, []);
   const sent = await windows.send(a, 'Привет\r\n\r\t🙂  ');
   assert.equal((lastUser as { digest: string } | null)?.digest, digest(prompt));
   assert.deepEqual([sent.sessionId, sent.messageId], ['ses_one', 'msg_one']);

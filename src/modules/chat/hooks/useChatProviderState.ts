@@ -59,6 +59,7 @@ type ProviderCapabilitiesApiResponse = {
 };
 
 type UseChatProviderStateArgs = {
+  isActive?: boolean;
   selectedSession: ProjectSession | null;
   selectedProject: Project | null;
 };
@@ -83,6 +84,7 @@ type ProviderModelMutationApiResponse = {
 
 type SessionSelectionApiResponse = {
   success?: boolean;
+  error?: { message?: string };
   data?: {
     provider?: LLMProvider;
     sessionId?: string | null;
@@ -117,7 +119,10 @@ const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): strin
   `${provider}:${sessionId}`
 );
 
-export function useChatProviderState({ selectedSession, selectedProject }: UseChatProviderStateArgs) {
+export function useChatProviderState({ selectedSession, selectedProject, isActive = true }: UseChatProviderStateArgs) {
+  // A native agent switch can change model and variant on the same route.
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const refreshSelection = useCallback(() => setSelectionRevision(revision => revision + 1), []);
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
@@ -270,6 +275,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     def: ProviderModelsDefinition,
   ): string => {
     const stored = localStorage.getItem(storageKey);
+    if (storageKey === 'opencode-model' && (stored ?? current) === 'default') return 'default';
     if (def.PARTIAL) return stored || current || def.DEFAULT;
     if (stored && def.OPTIONS.some((o) => o.value === stored)) {
       return stored;
@@ -537,7 +543,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     return () => {
       cancelled = true;
     };
-  }, [selectedSessionId, selectedSessionProvider]);
+  }, [selectedSessionId, selectedSessionProvider, selectionRevision, isActive]);
 
   /**
    * Applies a model choice.
@@ -551,9 +557,8 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     model: string,
     sessionId?: string | null,
   ) => {
-    setStoredProviderModel(targetProvider, model);
-
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!normalizedSessionId || targetProvider !== 'opencode') setStoredProviderModel(targetProvider, model);
     if (!normalizedSessionId) {
       return { scope: 'default' as const, model };
     }
@@ -573,9 +578,10 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
 
     const body = (await response.json()) as SessionSelectionApiResponse;
     if (!response.ok || !body.success) {
-      throw new Error('Unable to change the active model for this session.');
+      throw new Error(body.error?.message ?? 'Unable to change the active model for this session.');
     }
 
+    if (targetProvider === 'opencode') setStoredProviderModel(targetProvider, model);
     const storedModel = body.data?.model?.trim() || model;
     if (
       sessionModelMutationIdRef.current === mutationId
@@ -585,7 +591,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
         provider: targetProvider,
         sessionId: normalizedSessionId,
         model: storedModel,
-        effort: current?.provider === targetProvider && current.sessionId === normalizedSessionId
+        effort: targetProvider === 'opencode' ? body.data?.effort ?? DEFAULT_EFFORT_VALUE : current?.provider === targetProvider && current.sessionId === normalizedSessionId
           ? current.effort
           : body.data?.effort?.trim() || null,
       }));
@@ -603,9 +609,8 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     effort: string,
     sessionId?: string | null,
   ) => {
-    setStoredProviderEffort(targetProvider, effort);
-
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!normalizedSessionId || targetProvider !== 'opencode') setStoredProviderEffort(targetProvider, effort);
     if (!normalizedSessionId) {
       return { scope: 'default' as const, effort };
     }
@@ -619,7 +624,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
       ? sessionSelection
       : null;
 
-    setSessionSelection({
+    if (targetProvider !== 'opencode') setSessionSelection({
       provider: targetProvider,
       sessionId: normalizedSessionId,
       model: previousSelection?.model ?? null,
@@ -634,9 +639,10 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
       );
       const body = (await response.json()) as SessionSelectionApiResponse;
       if (!response.ok || !body.success) {
-        throw new Error('Unable to change the reasoning effort for this session.');
+        throw new Error(body.error?.message ?? 'Unable to change the reasoning effort for this session.');
       }
 
+      if (targetProvider === 'opencode') setStoredProviderEffort(targetProvider, effort);
       const storedEffort = body.data?.effort?.trim() || effort;
       if (
         sessionEffortMutationIdRef.current === mutationId
@@ -676,15 +682,12 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
   const currentProviderEffortOptions = useMemo(() => {
     return getEffortOptionsForModel(provider, currentProviderModel);
   }, [currentProviderModel, getEffortOptionsForModel, provider]);
-  const currentProviderEffort = useMemo(() => {
-    return reconcileStoredEffort(
-      provider,
-      currentProviderModel,
-      activeSessionSelection?.effort
-        ?? providerEfforts[provider]
-        ?? DEFAULT_EFFORT_VALUE,
-    );
-  }, [activeSessionSelection?.effort, currentProviderModel, provider, providerEfforts, reconcileStoredEffort]);
+  const sessionEffort = provider === 'opencode' && activeSessionSelection?.model
+    ? activeSessionSelection.effort ?? DEFAULT_EFFORT_VALUE
+    : activeSessionSelection?.effort;
+  const currentProviderEffort = reconcileStoredEffort(
+    provider, currentProviderModel, sessionEffort ?? providerEfforts[provider] ?? DEFAULT_EFFORT_VALUE,
+  );
   const currentProviderModelOptions = useMemo(
     () => providerModelCatalog[provider]?.OPTIONS ?? [],
     [provider, providerModelCatalog],
@@ -803,6 +806,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     permissionMode,
     pendingPermissionRequests,
     setPendingPermissionRequests,
+    refreshSelection,
     availablePermissionModes,
     selectPermissionMode,
     cyclePermissionMode,

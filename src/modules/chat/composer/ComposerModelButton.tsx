@@ -65,10 +65,10 @@ function ComposerModelButton({
   }, [provider, sessionId, isLoading]);
 
   const followsClaudeEffort = selectedEffort === DEFAULT_EFFORT_VALUE;
-  const modelText = followsClaudeModel
+  const modelText = followsClaudeModel && provider !== 'opencode'
     ? formatAnsweringModelLabel(lastReply.model ?? undefined) ?? selectedModelLabel
     : selectedModelLabel;
-  const effortText = followsClaudeEffort ? lastReply.effort : selectedEffort;
+  const effortText = followsClaudeEffort ? (provider === 'opencode' ? null : lastReply.effort) : selectedEffort;
   const lastReplyText = lastReply.model
     ? `Last reply: ${lastReply.model}${lastReply.effort ? `, ${lastReply.effort} effort` : ''}.`
     : 'No reply yet.';

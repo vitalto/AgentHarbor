@@ -674,9 +674,13 @@ export function useChatComposerState({
     }) : undefined;
 
     return {
-      model: currentProviderModel,
-      effort: currentProviderEffort,
-      permissionMode: resolvePermissionModeForProvider(provider, permissionMode),
+      // An existing OpenCode session's pickers operate its live terminal immediately.
+      // Let a later switch made directly in Terminal carry through to an ordinary Chat turn.
+      ...(provider === 'opencode' && selectedSession?.id ? {} : {
+        model: currentProviderModel,
+        effort: currentProviderEffort,
+        permissionMode: resolvePermissionModeForProvider(provider, permissionMode),
+      }),
       toolsSettings,
       skipPermissions: toolsSettings?.skipPermissions || false,
       sessionSummary: getNotificationSessionSummary(selectedSession, currentInput),
@@ -1196,7 +1200,7 @@ export function useChatComposerState({
         return;
       }
 
-      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu) {
+      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu && !(provider === 'opencode' && selectedSession?.id)) {
         event.preventDefault();
         cyclePermissionMode();
         return;
@@ -1219,7 +1223,7 @@ export function useChatComposerState({
       }
     },
     [
-      cyclePermissionMode,
+      cyclePermissionMode, provider, selectedSession?.id,
       handleCommandMenuKeyDown,
       handleFileMentionsKeyDown,
       handleHistoryKeyDown,

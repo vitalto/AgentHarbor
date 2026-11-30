@@ -258,6 +258,13 @@ export function createOpenCodeSessionStore(profile: Profile) {
   }
 
   return {
+    async lastReplyModel(id: string) {
+      const result = await query<{ model: string | null }>(`
+        SELECT json_extract(data, '$.model') AS model FROM session_message
+        WHERE session_id = ? AND type = 'assistant' ORDER BY seq DESC, id DESC LIMIT 1
+      `, [id]);
+      return result.ok ? parseData(result.value[0]?.model ?? null) : null;
+    },
     async readSession(id: string) {
       const result = await query<SessionRow>(`
         SELECT ${sessionColumns} FROM session_v2 s LEFT JOIN project p ON p.id = s.project_id

@@ -6,8 +6,10 @@ import { openCodeWindows } from '@/modules/tmux/index.js';
 import { openCodeProfileFor, openCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
-import type { NormalizedMessage } from '@/shared/types.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+import type { NormalizedMessage, OpenCodeSelection } from '@/shared/types.js';
+import { AppError, readOptionalString, createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+
+import { createOpenCodeSessionStore } from './opencode-session-store.js';
 
 type Holder = Awaited<ReturnType<typeof openCodeWindows.ensure>>;
 type Observation = Awaited<ReturnType<typeof openCodeWindows.observe>>;
@@ -38,7 +40,25 @@ function watchedPaneIds() {
   return passivePanes.ids;
 }
 
-async function getWindow(id: string, ensure: boolean, ownedIds?: string[]) {
+// OpenCode commits the choice to session_v2 on the next prompt. Reapply a confirmed
+// web choice only on a replacement generation with the same native user boundary.
+const restoring = new Map<string, Promise<void>>();
+async function restoreSelection(holder: Holder) {
+  const prior = openCodeDb.pendingSelection(holder.appId);
+  if (!prior || prior.generation === holder.generation) return;
+  const snapshot = await openCodeWindows.observe(holder, Number.MAX_SAFE_INTEGER);
+  if (holder.sessionId !== prior.native_id || (snapshot.lastUser?.id ?? null) !== prior.last_user) {
+    openCodeDb.forgetSelection(holder.appId, prior.generation);
+    return;
+  }
+  if (snapshot.activity !== 'idle' || snapshot.draft !== openCodeInputDigest('')) return;
+  const applied = await openCodeWindows.select(holder, {
+    model: prior.model, effort: prior.variant ?? 'default', permissionMode: prior.agent ?? undefined,
+  }, { lastUser: prior.last_user });
+  openCodeDb.rememberSelection(holder.appId, holder.generation, holder.sessionId, applied.lastUser, applied);
+}
+
+async function getWindow(id: string, ensure: boolean, ownedIds?: string[], allowManual = false) {
   const current = target(id);
   if (ensure) {
     const profile = await openCodeProfileFor(id, current.cwd);
@@ -50,6 +70,16 @@ async function getWindow(id: string, ensure: boolean, ownedIds?: string[]) {
   if (holder?.sessionId) {
     if (!ensure) await openCodeProfileFor(id, current.cwd);
     await bind(holder, holder.sessionId);
+  }
+  if (ensure && holder) {
+    let pending = restoring.get(holder.generation);
+    if (!pending) {
+      pending = restoreSelection(holder).finally(() => restoring.delete(holder.generation));
+      restoring.set(holder.generation, pending);
+    }
+    // Shell remains available when the resumed profile no longer offers the saved selection.
+    if (allowManual) await pending.catch(() => {});
+    else await pending;
   }
   return holder;
 }
@@ -207,6 +237,40 @@ export const openCodeTerminal = {
       return !!holder && await openCodeWindows.chooseDialog(holder, request, index, text);
     } catch { return false; }
   },
+  async select(id: string, selection: OpenCodeSelection) {
+    try {
+      const holder = (await getWindow(id, true, undefined, true))!;
+      const applied = await openCodeWindows.select(holder, selection);
+      openCodeDb.rememberSelection(id, holder.generation, holder.sessionId, applied.lastUser, applied);
+      return { model: applied.model, effort: applied.effort, agent: applied.agent };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'OpenCode selection unavailable.', { code: 'OPENCODE_SELECTION_UNAVAILABLE', statusCode: 409 });
+    }
+  },
+  async currentSelection(id: string) {
+    const holder = await getWindow(id, false);
+    if (holder) {
+      const state = await openCodeWindows.observe(holder, Number.MAX_SAFE_INTEGER, { selection: true });
+      if (state.model) return { model: state.model.providerID + '/' + state.model.modelID, effort: state.model.variant,
+        agent: state.selection?.agent ?? null, agents: state.selection?.agents ?? [] };
+    }
+    const session = target(id);
+    if (!session.sessionId) return null;
+    const profile = await openCodeProfileFor(id, session.cwd, { readOnly: true });
+    const stored = await createOpenCodeSessionStore(profile).readSession(session.sessionId);
+    if (!stored.ok || !stored.value?.model) return null;
+    const { providerID, id: model, variant } = stored.value.model;
+    return typeof providerID === 'string' && typeof model === 'string'
+      ? { model: providerID + '/' + model, effort: readOptionalString(variant) ?? null, agent: stored.value.agent, agents: [] } : null;
+  },
+  async lastReply(id: string) {
+    const session = target(id);
+    if (!session.sessionId) return { model: null, effort: null };
+    const profile = await openCodeProfileFor(id, session.cwd, { readOnly: true });
+    const reply = await createOpenCodeSessionStore(profile).lastReplyModel(session.sessionId);
+    return { model: typeof reply?.providerID === 'string' && typeof reply.id === 'string' ? reply.providerID + '/' + reply.id : null,
+      effort: readOptionalString(reply?.variant) ?? null };
+  },
   async waitForInput(id: string, signal: AbortSignal) {
     signal.throwIfAborted();
     const holder = (await getWindow(id, true))!;
@@ -225,7 +289,7 @@ export const openCodeTerminal = {
       await delay(200, undefined, { signal });
     }
   },
-  async ensure(id: string) { return (await getWindow(id, true))!; },
+  async ensure(id: string) { return (await getWindow(id, true, undefined, true))!; },
   async close(id: string) {
     if (!(await openCodeWindows.listAppIds()).includes(id)) return false;
     const holder = await getWindow(id, false);
@@ -302,11 +366,14 @@ export const openCodeRuntime: IProviderRuntime = {
       const original = attachments.length ? JSON.stringify({ content: command, attachments, anonymous: !options.clientMessageId }) : undefined;
       // A prepared holder is supplied by the gateway after native queue admission only.
       const holder: Holder = typeof options.preparedOpenCodeWindow === 'function'
-        ? options.preparedOpenCodeWindow() : await openCodeTerminal.ensure(id);
+        ? options.preparedOpenCodeWindow() : (await getWindow(id, true))!;
       const initial = await openCodeWindows.observe(holder);
+      const selection = { model: options.model, effort: options.effort === 'default' ? undefined : options.effort, permissionMode: options.permissionMode };
+      const requested = Object.values(selection).some(value => value !== undefined && value !== 'default');
       const receipt = await openCodeWindows.send(holder, command, (beforeCursor, receiptDigest) => {
         if (clientId) openCodeDb.startInput(id, clientId, holder.generation, beforeCursor, receiptDigest, original);
-      }, attachments);
+      }, attachments, requested ? selection : undefined);
+      openCodeDb.forgetSelection(id, holder.generation);
       const stream = state(holder.generation, receipt.receiptCursor);
       await bind(holder, receipt.sessionId);
       writer.setSessionId?.(receipt.sessionId);

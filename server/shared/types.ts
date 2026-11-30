@@ -1616,3 +1616,19 @@ export type OpenCodePendingDialog = {
     options?: Array<{ value: string; label: string; description?: string }>;
   }>;
 };
+
+//----------------- OPENCODE NATIVE TERMINAL SELECTION ------------
+
+/** Requested OpenCode terminal controls. An omitted control follows native state on this route. */
+export type OpenCodeSelection = { model?: string; effort?: string; permissionMode?: string };
+
+/** Read-only, bounded native picker evidence sampled for the requested model on an owned pane. */
+export type OpenCodeSelectionSnapshot = {
+  agent: string | null;
+  agents: string[];
+  target: { id: string; name: string; provider: string; variants: string[] } | null;
+  variants: string[];
+  menu: { title: string; filterDigest: string; rows: { label: string; selected: boolean }[] } | null;
+};
+
+// ---------------------------

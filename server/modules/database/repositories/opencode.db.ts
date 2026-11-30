@@ -29,6 +29,19 @@ export const openCodeDb = {
       db.prepare('DELETE FROM sessions WHERE session_id=?').run(appId);
     })();
   },
+  pendingSelection(appId: string) {
+    return getConnection().prepare('SELECT generation,native_id,last_user,model,variant,agent FROM opencode_pending_selection WHERE app_id=?')
+      .get(appId) as { generation: string; native_id: string | null; last_user: string | null; model: string; variant: string | null; agent: string | null } | undefined;
+  },
+  rememberSelection(appId: string, generation: string, nativeId: string | null, lastUser: string | null, selection: { model: string; effort: string | null; agent: string | null }) {
+    getConnection().prepare(`INSERT INTO opencode_pending_selection(app_id,generation,native_id,last_user,model,variant,agent) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(app_id) DO UPDATE SET generation=excluded.generation,native_id=excluded.native_id,last_user=excluded.last_user,
+        model=excluded.model,variant=excluded.variant,agent=excluded.agent`)
+      .run(appId, generation, nativeId, lastUser, selection.model, selection.effort, selection.agent);
+  },
+  forgetSelection(appId: string, generation: string) {
+    getConnection().prepare('DELETE FROM opencode_pending_selection WHERE app_id=? AND generation=?').run(appId, generation);
+  },
   input(appId: string, id: string) {
     return getConnection().prepare('SELECT digest,coalesce(receipt_digest,digest) AS receipt_digest,generation,before_cursor,native_message_id FROM opencode_inputs WHERE app_id=? AND client_id=?')
       .get(appId, id) as { digest: string; receipt_digest: string; generation: string | null; before_cursor: number | null; native_message_id: string | null } | undefined;

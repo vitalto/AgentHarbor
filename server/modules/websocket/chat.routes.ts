@@ -42,7 +42,10 @@ export function createChatRouter(dependencies: ChatWebSocketDependencies): expre
         sessionId: request.params.sessionId,
         content,
         clientMessageId,
-        options: { model: readOptionalString(body.model), effort: readOptionalString(body.effort) },
+        options: {
+          model: readOptionalString(body.model), effort: readOptionalString(body.effort),
+          ...(body.permissionMode === undefined ? {} : { permissionMode: readOptionalString(body.permissionMode) }),
+        },
       },
       dependencies,
       connection.signal,

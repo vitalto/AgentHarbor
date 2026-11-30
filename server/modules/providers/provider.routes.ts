@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -733,12 +734,27 @@ router.post(
     const provider = parseProvider(req.params.provider);
     const sessionId = parseSessionId(req.params.sessionId);
     const model = parseSessionModelPayload(req.body);
+    if (provider === 'opencode') {
+      const applied = await openCodeTerminal.select(sessionId, { model });
+      return res.json(createApiSuccessResponse({ ...applied, provider, sessionId, source: 'provider' }));
+    }
     const stored = providerModelsService.setSessionModel(provider, sessionId, model);
     // A session row only exists once the gateway has allocated one. Report the
     // selection back either way so the client can hold it until the first send.
     res.json(createApiSuccessResponse(
       stored ?? { provider, sessionId, model, effort: null, source: 'session' as const },
     ));
+  }),
+);
+
+/** Chooses a visible native primary agent on this session's owned OpenCode pane. */
+router.post(
+  '/opencode/sessions/:sessionId/active-agent',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const permissionMode = readOptionalQueryString(req.body?.agent);
+    if (!permissionMode) throw new AppError('OpenCode agent required.', { code: 'INVALID_AGENT', statusCode: 400 });
+    res.json(createApiSuccessResponse(await openCodeTerminal.select(sessionId, { permissionMode })));
   }),
 );
 
@@ -749,6 +765,10 @@ router.post(
     const provider = parseProvider(req.params.provider);
     const sessionId = parseSessionId(req.params.sessionId);
     const effort = parseSessionEffortPayload(req.body);
+    if (provider === 'opencode') {
+      const applied = await openCodeTerminal.select(sessionId, { effort });
+      return res.json(createApiSuccessResponse({ ...applied, provider, sessionId, source: 'provider' }));
+    }
     const stored = providerModelsService.setSessionEffort(provider, sessionId, effort);
     // Mirror active-model behavior for a composer that picked an effort just
     // before the session gateway created its row.
