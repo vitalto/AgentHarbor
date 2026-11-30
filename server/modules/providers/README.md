@@ -39,7 +39,11 @@ The services that consume them are:
 Live execution is consumed through `providerRuntimeService`, which resolves the
 provider-owned runtime through the same `providerRegistry` as every other facet.
 
-The registered providers are `claude` and `codex`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
+The registered providers are `claude`, `codex` and `opencode`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
+
+OpenCode chat launches the actual v2 TUI in tmux. An observer in that pane reports the
+native route, accepted input and live state. Chat and Shell use the same pane. Its
+session adapter reads the native SQLite database, including WAL, in read-only mode.
 
 Provider ids in the original upstream contract were:
 
@@ -67,7 +71,7 @@ server/modules/providers/list/<provider>/
   <provider>-session-synchronizer.provider.ts
 ```
 
-The existing provider folders are `claude`, `codex`, `cursor`, and `opencode`.
+The existing provider folders are `claude`, `codex`, and `opencode`.
 
 Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
 session facets. Runtime adapters receive registry-backed model and session
@@ -163,7 +167,7 @@ Current skill discovery roots are:
 | Claude | `~/.claude/skills` | `<workspace>/.claude/skills` | `/` | Also discovers Claude plugin skills from enabled plugin installs. Command skills live under `commands/`; markdown skills live under `skills/` and are scanned recursively. |
 | Codex | `~/.agents/skills`, `~/.codex/skills/.system`, `/etc/codex/skills` | `<workspace>/.agents/skills` | `$` | Overlapping roots are deduplicated before scanning. |
 | Cursor | `~/.cursor/skills` | `<workspace>/.cursor/skills`, `<workspace>/.agents/skills` | `/` | Uses slash-style commands. |
-| OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
+| OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `@` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
 
 Command forms currently used by the providers are:
 
@@ -171,7 +175,7 @@ Command forms currently used by the providers are:
 - Claude plugin skills: `/plugin-name:skill-name`
 - Codex skills: `$skill-name`
 - Cursor skills: `/skill-name`
-- OpenCode skills: `/skill-name`
+- OpenCode skills: `@skill-name`
 
 6. Implement sessions.
 
@@ -357,7 +361,7 @@ Useful tests in this repo:
 
 - `server/modules/providers/tests/mcp.test.ts`
 - `server/modules/providers/tests/skills.test.ts`
-- `server/modules/providers/tests/opencode-sessions.test.ts`
+- `server/modules/providers/tests/opencode-session-store.test.ts`
 
 If you touch sessions or session synchronization, add or update focused tests
 alongside the implementation.

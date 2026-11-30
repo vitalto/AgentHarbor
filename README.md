@@ -2,7 +2,7 @@
  <img src="public/logo.svg" alt="AgentHarbor" width="64" height="64">
  <h1>AgentHarbor</h1>
  <p><b>Web UI for your live AI CLI agents.</b><br>
- Run Claude Code and Codex agents in tmux and drive them from a browser on your desktop or phone,
+ Run Claude Code, Codex and OpenCode agents in tmux and drive them from a browser on your desktop or phone,
  without giving up the real terminal.</p>
 </div>
 
@@ -18,7 +18,7 @@ modes, menus, hooks. Web front-ends usually replace that TUI with an SDK or `str
 so the agent you chat with in the browser is not the one you can attach to from a terminal, and it
 dies with the web server.
 
-AgentHarbor runs each Claude Code or Codex TUI in its own tmux window and puts a
+AgentHarbor runs each Claude Code, Codex or OpenCode TUI in its own tmux window and puts a
 chat UI on top of it:
 
 - the same agent is reachable from the browser **and** over ssh/mosh + `tmux attach`;
@@ -60,17 +60,46 @@ under the host account, set `AH_CODEX_SANDBOX_MODE=danger-full-access`. This pas
 `--dangerously-bypass-approvals-and-sandbox` when AgentHarbor starts or resumes a TUI.
 An already running TUI keeps the permissions it was launched with.
 
+## OpenCode chat
+
+Install [OpenCode CLI](https://opencode.ai/docs/) in the environment that runs AgentHarbor.
+OpenCode 2.4.3 is verified on native Linux and with the Windows executable through WSL.
+Set `AH_OPENCODE_CMD` to the executable if it is outside `PATH`. For Windows, use its absolute
+WSL path, for example `/mnt/c/Users/<you>/AppData/Roaming/npm/node_modules/@opencode/cli/bin/opencode.exe`.
+Keep the project and AgentHarbor state accessible to the Windows process.
+
+Select **OpenCode** in the new chat model picker. **Settings → Agents → OpenCode → Account**
+opens OpenCode's sign-in command in a terminal. Models, MCP servers, skills and permissions
+come from the OpenCode profile and project configuration.
+
+Chat, the Shell tab and `ah` drive the same OpenCode process in tmux. In Chat you can choose
+the model, variant and agent, send images and files from a writable project, answer native
+questions and permissions, and stop an active turn. Use Shell to run OpenCode commands,
+view background output or handle a prompt unavailable in Chat.
+
+```sh
+ah new --provider opencode --project /path/to/project "task"
+ah models --provider opencode --project /path/to/project
+ah send <session> "follow-up"
+ah read <session>
+ah usage <session>
+```
+
+AgentHarbor resumes the native session by its ID after idle close or reconnect. OpenCode
+stores its history in its shared SQLite database. Archiving or deleting the chat in
+AgentHarbor changes the app's index. OpenCode can still open the native history.
+
 ## Features
 
 - **Chat view of a live TUI** - markdown, code blocks, diffs, tool cards and thinking blocks, rendered
-  live from the session's `.jsonl` transcript.
+  live from the provider's native conversation history.
 - **TUI menus as buttons** - permission prompts, `AskUserQuestion` questions and the folder-trust
   dialog show up as buttons in the chat.
 - **Terminal tab** - attaches to the very same tmux window, for anything the chat does not cover.
 - **Many agents at once** - every session is its own tmux window; the sidebar shows which agents are
-  busy, waiting for input or idle. The Running tab includes live Claude and Codex sessions.
+  busy, waiting for input or idle. The Running tab includes live Claude, Codex and OpenCode sessions.
 - **Subagents and background commands** - panels above the composer show which subagents work right
-  now (with their own steps) and which shell commands run in the background; both can be stopped.
+  now and which shell commands run in the background. Stop is available for tasks the current pane can identify.
 - **Images and files** - paste or attach images (they reach the TUI as `[Image #N]`); every file path
   an agent writes in the chat gets a download button, images preview inline and PDF, video, audio,
   markdown and text open in a viewer.
@@ -78,9 +107,10 @@ An already running TUI keeps the permissions it was launched with.
   read-only and can be moved into tmux from the chat; a session is never resumed twice.
 - **Idle agents close themselves** after a time set in Settings -> Agents -> Runtime (the
   conversation stays and resumes on the next message).
-- **Shut down when all agents finish** - a one-shot switch waits for Claude and Codex to finish.
-  Active turns, running background work, and Codex sessions with unknown activity or a pending retry
-  hold off shutdown. After two quiet minutes it starts a 60-second OS countdown that can be cancelled in Runtime.
+- **Shut down when all agents finish** - a one-shot switch watches Claude, Codex and managed
+  OpenCode sessions. Running work, pending retries, drafts in the OpenCode terminal, requests
+  awaiting input and unresolved OpenCode activity hold off shutdown. After two quiet minutes,
+  a 60-second countdown starts. Runtime can cancel it.
 - **File tree and editor**, **git panel** (stage, commit, branches, worktrees), MCP server and skills
   management, plugins. A bundled optional plugin, [Pages](plugins/pages/README.md), adds a sidebar button
   that shows a folder of HTML reports and dashboards as live thumbnails and opens them in place.
@@ -104,6 +134,8 @@ applies model and effort to the current conversation. You can also type `/model`
   the activity indicators.
 - For Codex, the tmux pane title identifies the native thread. AgentHarbor reads its rollout
   from `<CODEX_HOME>/sessions` and its current activity from the terminal.
+- OpenCode publishes live state from the managed TUI. AgentHarbor pairs the pane and native session ID
+  and reads OpenCode's shared SQLite database in read-only mode.
 - AgentHarbor retains indexed Codex and Claude conversation transcripts under `agentharbor-history`
   in each provider's local profile. It uses hard links where available, so both filenames share the
   same contents. If the CLI removes a transcript during cleanup, AgentHarbor can restore its native
@@ -116,7 +148,7 @@ applies model and effort to the current conversation. You can also type `/model`
 - Linux, or Windows via WSL 2
 - tmux >= 3.3
 - Node.js 22
-- A signed-in [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or Codex CLI for the provider you use
+- The CLI for your provider, with its account or API key configured. Use [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Codex CLI or [OpenCode v2](https://opencode.ai/docs/).
 
 ## Install and run
 
@@ -180,11 +212,12 @@ Set variables in the environment or in a `.env` file in the repository root (see
 |---|---|---|
 | `AH_TMUX_SESSION` | `main` | tmux session whose windows hold the agents |
 | `AH_CLAUDE_CMD` | `claude` | Claude Code command. A path ending in `.exe` means the Windows `claude.exe` via WSL interop and turns on Windows <-> WSL path translation |
+| `AH_OPENCODE_CMD` | `opencode` | OpenCode v2 CLI. An absolute WSL path ending in `.exe` runs the Windows binary through WSL interop. |
 | `AH_CLAUDE_ARGS` | *(empty)* | Extra flags for every launch, e.g. `--permission-mode default` |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory (projects, sessions) |
-| `AH_STATE_DIR` | `~/.agentharbor` | AgentHarbor state (hook settings, pane registry). Must be writable by the Claude process |
-| `AH_IDLE_CLOSE_MINUTES` | `60` | Close unattended idle Claude and Codex terminals after this many minutes. Set to `0` to keep them open. Runtime settings override these environment defaults for both providers. |
-| `AH_ATTACHMENT_RETENTION_DAYS` | `7` | Keep temporary copies of attachments staged for Windows for this many days. Conversation history is stored separately. |
+| `AH_STATE_DIR` | `~/.agentharbor` | AgentHarbor state, including hooks, pane ownership and the OpenCode observer. The managed CLI needs access to this directory |
+| `AH_IDLE_CLOSE_MINUTES` | `60` | Close unattended idle Claude, Codex and OpenCode terminals after this many minutes. Set to `0` to keep them open. Runtime settings override this default. |
+| `AH_ATTACHMENT_RETENTION_DAYS` | `7` | Age for clearing temporary Windows attachment copies and abandoned OpenCode staging files. Conversation history is stored separately. |
 | `AH_BACKGROUND_REMINDER_MINUTES` | `60` | Remind an idle agent about background work after 1, 3, 7… intervals. For Codex, timing starts when AgentHarbor first observes a running background terminal. Set to `0` to disable. |
 | `AH_API_ERROR_RETRY_ATTEMPTS` | `3` | Maximum consecutive continuation prompts after transient API or connection errors. Set to `0` to disable. |
 | `AH_API_ERROR_RETRY_DELAY_MINUTES` | `1` | Delay before the first retry. Subsequent delays grow by a factor of three. |
@@ -228,9 +261,9 @@ See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerab
 
 AgentHarbor started from CloudCLI UI and keeps its chat rendering, file tree, git panel, settings
 and plugin system. It replaces the SDK-based Claude runtime with the tmux/TUI runtime described above
-and removes: the Cursor, OpenCode and Gemini providers, voice input, TaskMaster / PRD editor,
+and removes the Cursor and Gemini providers, voice input, TaskMaster / PRD editor,
 browser use, scheduled messages, `/api/agent`, the Electron desktop app, the Docker sandbox, edit and
-resend, fork, the model / effort / permission pickers and AI commit messages.
+resend, fork and AI commit messages.
 
 ## Contributing
 

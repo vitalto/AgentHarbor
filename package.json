@@ -2,7 +2,7 @@
   "name": "agentharbor",
   "version": "0.1.0",
   "productName": "AgentHarbor",
-  "description": "Web UI for live Claude Code and Codex agents in tmux",
+  "description": "Web UI for live Claude Code, Codex and OpenCode agents in tmux",
   "type": "module",
   "main": "dist-server/server/index.js",
   "bin": {
