@@ -131,6 +131,10 @@ function applyEvents(appId: string, stream: Stream, observation: Observation, se
   stream.activity = observation.activity;
 }
 
+function isExecutionEnd(event: Observation['events'][number]) {
+  return ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type);
+}
+
 async function emitHistory(holder: Holder, userId: string | undefined, send: (msg: NormalizedMessage) => void) {
   if (!holder.sessionId || !userId) return;
   const result = await openCodeSessions.fetchHistory(holder.appId, { providerSessionId: holder.sessionId, projectPath: holder.cwd, fromUserId: userId });
@@ -140,7 +144,10 @@ async function emitHistory(holder: Holder, userId: string | undefined, send: (ms
   }
 }
 
-const watches = new Map<string, { viewers: Set<Viewer>; stream: Stream; holder: Holder | null; dialogFrame?: string }>();
+const watches = new Map<string, {
+  viewers: Set<Viewer>; stream: Stream; holder: Holder | null; dialogFrame?: string;
+  pendingEnd?: Observation['events'][number];
+}>();
 const running = new Set<string>();
 
 function publishDialog(id: string, prompt: NonNullable<Awaited<ReturnType<typeof openCodeWindows.dialog>>>['prompt'] | null) {
@@ -180,6 +187,12 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
         }
         if (!running.has(id) && watches.get(id) === watch) await observeDialog(holder, snapshot);
         const wasBusy = watch.stream.activity === 'active' || watch.stream.activity === 'waiting';
+        const firstSnapshot = !watch.stream.generation;
+        if (changed || (watch.pendingEnd && watch.pendingEnd.seq < (snapshot.turn ?? 0))) delete watch.pendingEnd;
+        if (!firstSnapshot) {
+          const ended = snapshot.events.find(event => event.seq >= (snapshot.turn ?? 0) && isExecutionEnd(event));
+          if (ended) watch.pendingEnd = ended;
+        }
         if (changed || snapshot.gap) {
           const previousActivity = watch.stream.activity;
           watch.stream = state(snapshot.generation);
@@ -194,14 +207,16 @@ async function watchLoop(id: string, watch: NonNullable<ReturnType<typeof watche
         }
         watch.stream.cursor = snapshot.cursor;
         watch.stream.activity = snapshot.activity;
-        const finished = snapshot.events.some(event => event.seq >= (snapshot.turn ?? 0)
-          && ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type));
-        if ((wasBusy || !changed && finished) && snapshot.activity === 'idle') {
+        if (snapshot.activity === 'idle' && watch.pendingEnd) {
           await emitHistory(watch.holder ?? holder, snapshot.lastUser?.id, emit);
-          const aborted = snapshot.events.some(event => event.type === 'session.execution.interrupted');
-          const failed = snapshot.events.some(event => event.type === 'session.execution.failed');
-          emit(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: failed ? 1 : 0, aborted }));
+          const { type } = watch.pendingEnd;
+          delete watch.pendingEnd;
+          emit(createCompleteMessage({ provider: 'opencode', sessionId: id, exitCode: type === 'session.execution.failed' ? 1 : 0,
+            aborted: type === 'session.execution.interrupted' }));
           watch.stream.rows.clear();
+        } else if (snapshot.activity === 'idle' && wasBusy) {
+          // A picker can take focus from an idle editor without starting an execution.
+          emit(createNormalizedMessage({ provider: 'opencode', kind: 'status', sessionId: id, text: 'idle', canInterrupt: false }));
         }
       } else if (!watch.holder && !running.has(id)) {
         publishDialog(id, null);
@@ -394,7 +409,7 @@ export const openCodeRuntime: IProviderRuntime = {
           throw Error('OpenCode completion was not observed before the next native turn.');
         }
         // The snapshot describes the latest turn. Its ring can contain the end of our turn and the next one's output.
-        const ended = snapshot.events.find(event => ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type));
+        const ended = snapshot.events.find(isExecutionEnd);
         const owned = ended ? { ...snapshot, cursor: ended.seq, activity: 'idle' as const,
           events: snapshot.events.filter(event => event.seq <= ended.seq) } : snapshot;
         applyEvents(id, stream, { ...owned, turn: receipt.receiptCursor }, send);

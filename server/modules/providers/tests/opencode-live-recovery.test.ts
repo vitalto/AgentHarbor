@@ -138,6 +138,64 @@ test('app completion hands the next terminal-origin turn to every viewer at the 
   assert.ok(!primary.messages.some(msg => msg.content === ' + suffix'));
 });
 
+test('closing a native picker publishes idle and preserves only actual terminal completions across polls', async t => {
+  const priorDatabase = process.env.DATABASE_PATH;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'open-code-picker-status-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'app.db');
+  await initializeDatabase();
+  sessionsDb.createAppSession('picker', 'opencode', root);
+  const frames: NormalizedMessage[] = [];
+  const viewer = { readyState: 1, send(frame: string) { frames.push(JSON.parse(frame)); } };
+  t.after(() => {
+    openCodeTerminal.unwatch(viewer);
+    closeConnection();
+    if (priorDatabase === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = priorDatabase;
+    return rm(root, { force: true, recursive: true });
+  });
+
+  // Attach while a menu covers a previously completed turn.
+  let activity = 'waiting', cursor = 3, turn = 2;
+  const events = [
+    { seq: 2, type: 'session.execution.started', data: {} },
+    { seq: 3, type: 'session.execution.succeeded', data: {} },
+    { seq: 4, type: 'session.execution.started', data: {} },
+    { seq: 5, type: 'session.execution.interrupted', data: {} },
+    { seq: 300, type: 'session.execution.failed', data: {} },
+  ];
+  t.mock.method(openCodeWindows, 'listAppIds', async () => ['picker']);
+  t.mock.method(openCodeWindows, 'find', async () => ({ appId: 'picker', cwd: root, sessionId: null, generation: 'gen' }));
+  t.mock.method(openCodeWindows, 'dialog', async () => null);
+  t.mock.method(openCodeWindows, 'observe', async (holder: Awaited<ReturnType<typeof openCodeWindows.ensure>>, after = 0) => {
+    holder.sessionId = 'native';
+    return { generation: 'gen', activity, cursor, turn, gap: cursor === 300 && after < 300,
+      lastUser: { id: 'user' }, events: events.filter(e => e.seq > after && e.seq <= cursor) };
+  });
+  const history = t.mock.method(openCodeSessions, 'fetchHistory', async () => ({ messages: [] }));
+  async function nextFrame(change: () => void, predicate: (frame: NormalizedMessage) => boolean) {
+    const start = frames.length;
+    change();
+    for (let count = 0; count < 100; count++) {
+      const match = frames.slice(start).find(predicate);
+      if (match) return match;
+      await delay(50);
+    }
+    assert.fail('Expected terminal frame after ' + JSON.stringify(frames.slice(start)));
+  }
+  await nextFrame(() => openCodeTerminal.watch('picker', viewer), m => m.kind === 'status' && m.text === 'waiting');
+  const idle = await nextFrame(() => { activity = 'idle'; }, m => m.kind === 'complete' || m.text === 'idle');
+  assert.equal(idle.kind, 'status', 'closing a menu must not acknowledge an execution');
+  assert.equal(history.mock.callCount(), 1, 'mount recovered history once');
+
+  await nextFrame(() => { activity = 'active'; cursor = turn = 4; }, m => m.text === 'active');
+  await nextFrame(() => { activity = 'waiting'; cursor = 5; }, m => m.text === 'waiting');
+  const interrupted = await nextFrame(() => { activity = 'idle'; }, m => m.kind === 'complete');
+  assert.equal(interrupted.aborted, true, 'the native end can precede the idle snapshot');
+  const failed = await nextFrame(() => { cursor = 300; turn = 240; }, m => m.kind === 'complete');
+  assert.equal(failed.exitCode, 1, 'an end retained after a ring gap is authoritative');
+  assert.equal(frames.filter(m => m.kind === 'complete').length, 2);
+});
+
 test('a closed OpenCode pane reports the pending selection only at the same native user boundary, including home', {
   skip: process.platform === 'win32',
 }, async t => {
