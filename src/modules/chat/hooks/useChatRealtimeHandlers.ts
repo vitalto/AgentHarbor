@@ -44,6 +44,7 @@ type UseChatRealtimeHandlersArgs = {
   onSessionBackground?: MarkSessionBackground;
   getSessionActivity?: GetSessionActivity;
   onWebSocketReconnect?: () => void;
+  onAttachmentInputResult?: (sessionId: string, id: string, accepted: boolean) => void;
   onInputRefused?: (sessionId: string) => void;
   requestLatestMessages: (sessionId: string, allowNetwork?: boolean) => Promise<void>;
   sessionStore: SessionStore;
@@ -82,6 +83,7 @@ export function useChatRealtimeHandlers({
   onSessionBackground,
   getSessionActivity,
   onWebSocketReconnect,
+  onAttachmentInputResult,
   onInputRefused,
   requestLatestMessages,
   sessionStore,
@@ -134,6 +136,7 @@ export function useChatRealtimeHandlers({
         case 'input_submitted':
           if (typeof msg.sessionId === 'string' && typeof msg.clientMessageId === 'string') {
             sessionStore.acknowledgeInput(msg.sessionId, msg.clientMessageId);
+            onAttachmentInputResult?.(msg.sessionId, msg.clientMessageId, true);
           }
           return;
         case 'websocket_reconnected':
@@ -156,7 +159,10 @@ export function useChatRealtimeHandlers({
           // pending tool-permission prompts for the run.
           if (!sid) return;
           if (Array.isArray(msg.submittedInputIds)) {
-            for (const id of msg.submittedInputIds) if (typeof id === 'string') sessionStore.acknowledgeInput(sid, id);
+            for (const id of msg.submittedInputIds) if (typeof id === 'string') {
+              sessionStore.acknowledgeInput(sid, id);
+              onAttachmentInputResult?.(sid, id, true);
+            }
           }
 
           const nativeActivity = msg.activity;
@@ -202,6 +208,7 @@ export function useChatRealtimeHandlers({
             if (msg.code === 'INPUT_NOT_SUBMITTED') {
               // A manual draft can reject input before a run exists. Another
               // native turn may still be active, so re-check the real state.
+              if (typeof msg.clientMessageId === 'string') onAttachmentInputResult?.(sid, msg.clientMessageId, false);
               onInputRefused?.(sid);
             } else if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED' && msg.code !== 'TUI_NOT_AVAILABLE') {
               onSessionIdle?.(sid);
@@ -504,6 +511,7 @@ export function useChatRealtimeHandlers({
     onSessionBackground,
     getSessionActivity,
     onWebSocketReconnect,
+    onAttachmentInputResult,
     onInputRefused,
     requestLatestMessages,
     sessionStore,

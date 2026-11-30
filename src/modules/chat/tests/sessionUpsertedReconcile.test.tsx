@@ -23,6 +23,7 @@ const renderHandlers = () => {
   const activityBySession = new Map<string, SessionActivity>();
   const idled: string[] = [];
   const activityChecks: string[] = [];
+  const receipts: unknown[][] = [];
 
   renderHook(() => useChatRealtimeHandlers({
     isActive: true,
@@ -48,12 +49,14 @@ const renderHandlers = () => {
         startedAt: 0,
       });
     },
+    onAttachmentInputResult: (...args) => { receipts.push(args); },
     onInputRefused: (sessionId: string) => { activityChecks.push(sessionId); },
     onSessionIdle: (sessionId) => { if (sessionId) idled.push(sessionId); },
     requestLatestMessages: async (sessionId) => { syncs.push(sessionId); },
     sessionStore: {
       appendRealtime: (_sessionId: string, msg: NormalizedMessage) => { stored.push(msg); },
       getMessages: () => stored,
+      acknowledgeInput: () => {},
       updateStreaming: () => {},
       finalizeStreaming: () => {},
     } as unknown as SessionStore,
@@ -66,7 +69,7 @@ const renderHandlers = () => {
   const markBackgroundOnly = (sessionId: string) => {
     activityBySession.set(sessionId, { statusText: null, canInterrupt: false, startedAt: 0, background: true });
   };
-  return { dispatch, syncs, markResponseInFlight, markBackgroundOnly, activityBySession, idled, activityChecks };
+  return { dispatch, syncs, markResponseInFlight, markBackgroundOnly, activityBySession, idled, activityChecks, receipts };
 };
 
 test('a registry-only idle acknowledgement preserves a running terminal turn after switching conversations', () => {
@@ -137,4 +140,14 @@ test('session_upserted for another session never reconciles the visible one', ()
   const { dispatch, syncs } = renderHandlers();
   dispatch(upserted('other-session'));
   assert.deepEqual(syncs, []);
+});
+
+test('OpenCode send failures, receipts and subscription recovery carry the exact client input identity', () => {
+  const { dispatch, receipts, activityChecks } = renderHandlers();
+  const sessionId = 'viewed-session';
+  dispatch({ kind: 'protocol_error', code: 'INPUT_NOT_SUBMITTED', error: 'Manual draft', sessionId, clientMessageId: 'refused' });
+  dispatch({ kind: 'input_submitted', sessionId, clientMessageId: 'submitted' });
+  dispatch({ kind: 'chat_subscribed', sessionId, submittedInputIds: ['recovered'] });
+  assert.deepEqual(receipts, [[sessionId, 'refused', false], [sessionId, 'submitted', true], [sessionId, 'recovered', true]]);
+  assert.deepEqual(activityChecks, [sessionId]);
 });

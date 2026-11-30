@@ -171,10 +171,12 @@ function sendProtocolError(
   ws: WebSocket,
   code: string,
   error: string,
-  sessionId?: string
+  sessionId?: string,
+  clientMessageId?: string | null,
 ): void {
   sendJson(ws, {
     kind: 'protocol_error',
+    ...(clientMessageId && { clientMessageId }),
     code,
     error,
     sessionId: sessionId ?? null,
@@ -348,7 +350,7 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
   const digest = openCodeInputDigest(attachments.length || selection.some(Boolean)
     ? '\0' + JSON.stringify([content.replace(/\r\n?/g, '\n'), attachments, selection]) : content);
   const reject = (error: string) => {
-    if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId);
+    if (ws) sendProtocolError(ws, 'INPUT_NOT_SUBMITTED', error, sessionId, clientId);
     return { code: 'INPUT_NOT_SUBMITTED', error };
   };
   if (data.clientMessageId !== undefined && (!clientId || clientId.length > 128)) return reject('Invalid client message ID.');
@@ -414,7 +416,7 @@ async function queueOpenCodeSend(ws: WebSocket | null, userId: string | number |
     openCodePendingIds.delete(key);
   };
   const failed = (message: string) => {
-    for (const viewer of viewers) if (viewer !== ws) sendProtocolError(viewer, 'INPUT_NOT_SUBMITTED', message, sessionId);
+    for (const viewer of viewers) if (viewer !== ws) sendProtocolError(viewer, 'INPUT_NOT_SUBMITTED', message, sessionId, clientId);
     finish(reject(message));
   };
   const work = async () => {

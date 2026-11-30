@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 
 import { act, renderHook } from '@testing-library/react';
+import type { FormEvent } from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { api } from '@/shared/api';
 import { readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
 import type { PermissionMode, Project, ProjectSession } from '@/shared/types';
 
@@ -37,13 +39,16 @@ vi.mock('@/shared/api', () => {
         preferences: () => okJson({ success: true, preferences: {} }),
         savePreferences: () => okJson({ success: true, preferences: {} }),
       },
+      providers: { skills: () => okJson({ data: { skills: [] } }) },
+      assets: { uploadFiles: vi.fn(async () => ({ ok: true, json: async () => ({ attachments: [{ name: 'note.txt', path: 'stored-note.txt' }] }) })) },
       commands: { list: () => okJson({ success: true, commands: [] }) },
+      getFiles: () => okJson([]),
       files: { search: () => okJson({ success: true, files: [] }) },
     },
   };
 });
 
-const renderComposer = (selectedSession: ProjectSession | null) => renderHook(
+const renderComposer = (selectedSession: ProjectSession | null, options: Partial<Parameters<typeof useChatComposerState>[0]> = {}) => renderHook(
   ({ session }: { session: ProjectSession | null }) => useChatComposerState({
     selectedProject: PROJECT,
     selectedSession: session,
@@ -62,6 +67,7 @@ const renderComposer = (selectedSession: ProjectSession | null) => renderHook(
     addMessage: () => undefined,
     setIsUserScrolledUp: () => undefined,
     setPendingPermissionRequests: () => undefined,
+    ...options,
   }),
   { initialProps: { session: selectedSession } },
 );
@@ -159,4 +165,46 @@ test('clearing the composer clears that session\'s stored draft', async () => {
   });
 
   assert.equal(readDraftText('session-a'), '');
+});
+
+test('a refused OpenCode attachment restores the matching draft and reuses its upload and delivery ID', async () => {
+  const send = vi.fn();
+  const view = renderComposer({ id: 'session-a' }, { provider: 'opencode', sendMessage: send });
+  const file = new File(['original'], 'note.txt');
+  await act(async () => {
+    view.result.current.setInput('attachment draft');
+    view.result.current.setAttachedFiles([file]);
+  });
+  const submit = () => view.result.current.handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>);
+  await act(submit);
+  const frame = send.mock.calls.at(-1)![0];
+  assert.ok(frame.clientMessageId);
+  assert.equal(view.result.current.input, '');
+  await act(async () => view.result.current.settleAttachmentInput('session-a', 'another-input', false));
+  assert.equal(view.result.current.input, '');
+  await act(async () => view.result.current.settleAttachmentInput('session-a', frame.clientMessageId, false));
+  assert.equal(view.result.current.input, 'attachment draft');
+  assert.deepEqual(view.result.current.attachedFiles, [file]);
+  await act(async () => view.result.current.settleAttachmentInput('session-a', frame.clientMessageId, false));
+  const uploads = vi.mocked(api.assets.uploadFiles).mock.calls.length;
+  await act(submit);
+  assert.equal(send.mock.calls.at(-1)![0].clientMessageId, frame.clientMessageId);
+  assert.equal(vi.mocked(api.assets.uploadFiles).mock.calls.length, uploads);
+  await act(async () => view.result.current.setInput('newer manual text'));
+  await act(async () => view.result.current.settleAttachmentInput('session-a', frame.clientMessageId, false));
+  assert.equal(view.result.current.input, 'newer manual text');
+  assert.deepEqual(view.result.current.attachedFiles, []);
+});
+
+test('a late native acknowledgement clears only the unchanged restored OpenCode attachment', async () => {
+  const send = vi.fn();
+  const view = renderComposer({ id: 'session-a' }, { provider: 'opencode', sendMessage: send });
+  const file = new File(['original'], 'note.txt');
+  await act(async () => view.result.current.setAttachedFiles([file]));
+  await act(() => view.result.current.handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>));
+  const { clientMessageId } = send.mock.calls.at(-1)![0];
+  await act(async () => view.result.current.settleAttachmentInput('session-a', clientMessageId, false));
+  assert.deepEqual(view.result.current.attachedFiles, [file]);
+  await act(async () => view.result.current.settleAttachmentInput('session-a', clientMessageId, true));
+  assert.deepEqual(view.result.current.attachedFiles, []);
 });

@@ -95,6 +95,9 @@ const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
 
+const sameSelectedFiles = (previous: File[], current: File[]) =>
+  previous.length === current.length && previous.every((file, index) => file === current[index]);
+
 const MAX_ATTACHMENT_COUNT = 10;
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
 
@@ -292,6 +295,32 @@ export function useChatComposerState({
     setInput(value);
     inputValueRef.current = value;
   }, [setInput]);
+  // The native receipt owns the upload identity. Retain the browser Files for an explicit retry of a refused paste.
+  const attachmentAttempts = useRef(new Map<string, {
+    sessionId: string; content: string; files: File[]; uploads: unknown[]; restored: boolean;
+  }>());
+  const settleAttachmentInput = useCallback((sessionId: string, id: string, accepted: boolean) => {
+    const attempt = attachmentAttempts.current.get(id);
+    if (!attempt || attempt.sessionId !== sessionId) return;
+    if (accepted || sessionKeyRef.current !== sessionId) {
+      attachmentAttempts.current.delete(id);
+      if (accepted && attempt.restored && sessionKeyRef.current === sessionId && inputValueRef.current === attempt.content
+        && sameSelectedFiles(attempt.files, attachedFiles)) {
+        replaceComposerText('');
+        setAttachedFiles([]);
+      }
+      return;
+    }
+    if (attempt.restored) return;
+    if (inputValueRef.current || attachedFiles.length) {
+      attachmentAttempts.current.delete(id);
+      return;
+    }
+    attempt.restored = true;
+    replaceComposerText(attempt.content);
+    setAttachedFiles(attempt.files);
+  }, [attachedFiles, replaceComposerText]);
+
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: replaceComposerText,
     textareaRef,
@@ -796,7 +825,10 @@ export function useChatComposerState({
 
       const messageContent = currentInput;
 
-      let uploadedAttachments = previouslyUploadedAttachments;
+      const retry = provider === 'opencode' && currentAttachments.length ? [...attachmentAttempts.current].find(([, attempt]) =>
+        attempt.restored && attempt.sessionId === sessionKey && attempt.content === currentInput
+        && sameSelectedFiles(attempt.files, currentAttachments)) : undefined;
+      let uploadedAttachments = retry?.[1].uploads ?? previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
           uploadedAttachments = await uploadAttachmentFiles(currentAttachments);
@@ -870,7 +902,15 @@ export function useChatComposerState({
 
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       // getRandomValues is available on LAN HTTP origins as well as HTTPS.
-      const clientMessageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      const clientMessageId = retry?.[0] ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      for (const [id, attempt] of attachmentAttempts.current) {
+        if (attempt.restored && attempt.sessionId === targetSessionId && id !== clientMessageId) attachmentAttempts.current.delete(id);
+      }
+      if (provider === 'opencode' && currentAttachments.length) {
+        attachmentAttempts.current.set(clientMessageId, {
+          sessionId: targetSessionId, content: currentInput, files: currentAttachments, uploads: uploadedAttachments, restored: false,
+        });
+      }
       const userMessage: ChatMessage = {
         type: 'user',
         clientMessageId,
@@ -1344,6 +1384,7 @@ export function useChatComposerState({
     renderInputWithMentions,
     selectFile,
     attachedFiles,
+    settleAttachmentInput,
     setAttachedFiles,
     fileErrors,
     getRootProps,
