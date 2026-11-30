@@ -411,7 +411,7 @@ export default function ChatComposer({
           </PromptInputTools>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {hasLiveWindow && permissionModeControl}
+            {permissionModeControl}
 
             <PromptInputSubmit
               onClick={

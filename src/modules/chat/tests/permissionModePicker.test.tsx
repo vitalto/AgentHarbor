@@ -4,6 +4,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { test, vi } from 'vitest';
 
+let agent = 'plan';
+const setOpenCodeAgent = vi.fn(async (_id: string, value: string) => {
+  agent = value;
+  return new Response(JSON.stringify({ success: true, data: { agent } }));
+});
 let currentMode = 'bypassPermissions';
 const setPermissionMode = vi.fn(async (_sessionId: string, mode: string) => {
   currentMode = mode;
@@ -13,6 +18,8 @@ const setPermissionMode = vi.fn(async (_sessionId: string, mode: string) => {
 vi.mock('@/shared/api', () => ({
   api: {
     providers: {
+      sessionActiveModel: () => Promise.resolve(new Response(JSON.stringify({ data: { agent, agents: ['plan', 'review'] } }))),
+      setOpenCodeAgent,
       permissionMode: vi.fn(async () => new Response(JSON.stringify({ success: true, data: { mode: currentMode } }))),
       setPermissionMode: (sessionId: string, mode: string) => setPermissionMode(sessionId, mode),
     },
@@ -32,4 +39,15 @@ test('shows the window\'s mode and switches it on choice', async () => {
   });
   assert.deepEqual(setPermissionMode.mock.calls, [['s1', 'plan']]);
   assert.equal((screen.getByLabelText('Permission mode') as HTMLSelectElement).value, 'plan');
+});
+
+test('the OpenCode agent picker uses the agents visible in this session', async () => {
+  const { default: PermissionModePicker } = await import('@/modules/chat/composer/PermissionModePicker');
+  await act(async () => { render(<PermissionModePicker sessionId="native" provider="opencode" />); });
+  const control = screen.getByRole('combobox', { name: 'OpenCode agent' }) as HTMLSelectElement;
+  assert.equal(control.value, 'plan');
+  assert.deepEqual([...control.options].map(option => option.value), ['plan', 'review']);
+  await act(async () => { fireEvent.change(control, { target: { value: 'review' } }); });
+  assert.equal(control.value, 'review');
+  assert.deepEqual(setOpenCodeAgent.mock.calls, [['native', 'review']]);
 });

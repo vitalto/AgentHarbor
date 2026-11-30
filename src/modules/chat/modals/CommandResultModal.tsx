@@ -299,7 +299,7 @@ function ModelsContent({
     try {
       const result = await onSelectProviderEffort(currentProvider, effort, currentSessionId);
       setSelectionNotice(result.scope === 'session'
-        ? `Effort switches to ${effortName} with your next message.`
+        ? currentProvider === 'opencode' ? `OpenCode variant set to ${effortName}.` : `Effort switches to ${effortName} with your next message.`
         : `Default effort set to ${effortName}.`);
     } catch (error) {
       setSelectionNotice(error instanceof Error ? error.message : 'Unable to change the reasoning effort.');
@@ -314,7 +314,7 @@ function ModelsContent({
       const result = await onSelectProviderModel(currentProvider, model, currentSessionId);
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
-        setSelectionNotice(`This session switches to ${result.model} with your next message.`);
+        setSelectionNotice(currentProvider === 'opencode' ? `OpenCode selected ${result.model}.` : `This session switches to ${result.model} with your next message.`);
         return;
       }
 
@@ -378,7 +378,7 @@ function ModelsContent({
       {effortLevels.length > 0 && (
         <div className="rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-2.5" data-testid="effort-picker">
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-            Reasoning effort
+            {currentProvider === 'opencode' ? 'Model variant' : 'Reasoning effort'}
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {[DEFAULT_EFFORT_VALUE, ...effortLevels].map((level) => {

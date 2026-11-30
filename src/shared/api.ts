@@ -458,6 +458,8 @@ export const api = {
       post(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, {
         model,
       }),
+    setOpenCodeAgent: (sessionId: string, agent: string) =>
+      post(`/api/providers/opencode/sessions/${encodeURIComponent(sessionId)}/active-agent`, { agent }),
     setSessionActiveEffort: (provider: string, sessionId: string, effort: string) =>
       post(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-effort`, {
         effort,

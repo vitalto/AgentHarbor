@@ -20,7 +20,7 @@ const HELP = `Usage: ah <command> [options]
   notify [--title T] [text]        Push a notification to the user's subscribed browsers;
                                    inside an agent session it opens that session's chat
 
-new and send take --model M --effort E (applied when the session starts its turn;
+new and send take --model M --effort E [--agent NAME for OpenCode] (applied when the session starts its turn;
 a busy session keeps its model for a queued message). Without [text] the message is
 read from stdin.
 
@@ -125,7 +125,7 @@ async function findOwnSessionId(config) {
 }
 
 function sendBody(content, values) {
-  return { content, model: values.model, effort: values.effort, clientMessageId: randomUUID() };
+  return { content, model: values.model, effort: values.effort, permissionMode: values.agent, clientMessageId: randomUUID() };
 }
 
 const commands = {
@@ -240,6 +240,7 @@ const parsed = parseArgs({
     project: { type: 'string', short: 'p' },
     model: { type: 'string' },
     effort: { type: 'string' },
+    agent: { type: 'string' },
     last: { type: 'string' },
     recent: { type: 'string' },
     title: { type: 'string' },

@@ -303,6 +303,10 @@ CREATE TABLE IF NOT EXISTS opencode_app_profiles (
   app_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
   database_path TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS opencode_pending_selection (
+  app_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  generation TEXT NOT NULL, native_id TEXT, last_user TEXT, model TEXT NOT NULL, variant TEXT, agent TEXT
+);
 CREATE TABLE IF NOT EXISTS opencode_inputs (
   app_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
   client_id TEXT NOT NULL, digest TEXT NOT NULL, generation TEXT, before_cursor INTEGER,

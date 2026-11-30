@@ -122,3 +122,11 @@ test('an explicit choice is shown as chosen, ahead of the last reply', async () 
   await waitFor(() => assert.match(button.title, /Last reply: claude-opus-5-5, high effort/));
   assert.equal(button.textContent, 'Sonnet· low');
 });
+
+test('OpenCode shows its newly selected project default even when the previous reply used another model and variant', async () => {
+  render(<ComposerModelButton provider="opencode" sessionId="session-1" followsClaudeModel selectedModelLabel="Harbor First"
+    selectedEffort="default" isLoading={false} onClick={() => undefined} />);
+  const button = screen.getByTestId('composer-model-button');
+  await waitFor(() => assert.match(button.title, /Last reply:/));
+  assert.equal(button.textContent, 'Harbor First');
+});

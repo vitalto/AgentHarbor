@@ -308,6 +308,7 @@ export async function sendWithoutSocket(
   }
 
   if (target.provider === 'opencode') return queueOpenCodeSend(null, userId, target, data, dependencies, signal);
+  if (data.options?.permissionMode !== undefined) return { code: 'INVALID_AGENT', error: 'The agent option requires an OpenCode session.' };
 
   if (chatRunRegistry.isProcessing(sessionId)) {
     const content = typeof data.content === 'string' ? data.content : '';

@@ -50,14 +50,14 @@ type ProviderCapabilities = {
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   opencode: {
     provider: 'opencode',
-    permissionModes: ['default'],
+    permissionModes: ['default', 'build', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: false,
     supportsFiles: false,
     supportsAbort: true,
     supportsPermissionRequests: false,
     supportsTokenUsage: true,
-    supportsEffort: false,
+    supportsEffort: true,
     effortLevels: [],
     supportsMessageEditing: false,
     supportsSessionForking: false,

@@ -7,9 +7,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, type ParseError } from 'jsonc-parser';
 
 import { findApplicationRoot } from '@/shared/index.js';
+import type { OpenCodeSelection, OpenCodeSelectionSnapshot } from '@/shared/types.js';
 
 import { readAgentConfig } from './agent-config.js';
 import { openCodeTerminalEnvironment, resolveOpenCodeProfile, withOpenCodeTerminalLaunch, type OpenCodeProfile } from './opencode-cli.js';
+import { chooseOpenCodeSelection } from './opencode-selection.js';
 import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
 
 type Target = { appId: string; cwd: string; sessionId: string | null };
@@ -23,6 +25,7 @@ type Snapshot = {
   editor: { y: number; height: number } | null; draft: string | null; activity: 'active' | 'idle' | 'waiting' | 'unknown';
   lastUser: { id: string; digest: string } | null;
   receipt: { seq: number; id: string; sessionID: string; digest: string } | null;
+  selection?: OpenCodeSelectionSnapshot | null;
   turn: number | null; cursor: number; model: { providerID: string; modelID: string; variant: string | null } | null;
 };
 const tag = '@agentharbor-opencode';
@@ -123,10 +126,10 @@ export function createOpenCodeWindows(options: {
       && p.panePid === h.pane.panePid && !p.dead);
     if (!pane || await tmux.readWindowOption(pane.windowId, tag) !== JSON.stringify(meta(h))) throw Error('OpenCode pane ownership changed.');
   }
-  async function requestSnapshot(h: Holder) {
+  async function requestSnapshot(h: Holder, model?: string) {
     await assertOwned(h);
     // A new sample after this request distinguishes a live editor from a stale but recent snapshot.
-    const nonce = randomUUID();
+    const nonce = model === undefined ? randomUUID() : JSON.stringify([randomUUID(), model]);
     await fs.writeFile(path.join(dir(h), 'request'), nonce);
     const end = Date.now() + 2500;
     do {
@@ -136,17 +139,17 @@ export function createOpenCodeWindows(options: {
     } while (Date.now() < end);
     throw Error('OpenCode observer is unavailable.');
   }
-  async function fresh(h: Holder, sharePending = false) {
+  async function fresh(h: Holder, sharePending = false, model?: string) {
     const key = dir(h);
     let sample = pendingSamples.get(key);
     // A control must sample after it was requested. Observers may share a pending
     // challenge, including one started by a control, without overwriting its nonce.
-    if (sample && !sharePending) {
+    while (sample && !sharePending) {
       await sample.catch(() => {});
       sample = pendingSamples.get(key);
     }
     if (!sample) {
-      sample = requestSnapshot(h).finally(() => pendingSamples.delete(key));
+      sample = requestSnapshot(h, model).finally(() => pendingSamples.delete(key));
       pendingSamples.set(key, sample);
     }
     const state = await sample;
@@ -260,7 +263,7 @@ export function createOpenCodeWindows(options: {
     controlling.add(h.generation);
     try { return await work(); } finally { controlling.delete(h.generation); }
   }
-  async function composerFooter(h: Holder, s: Snapshot) {
+  async function composerFooter(h: Holder, s: Pick<Snapshot, 'editor'>) {
     // The renderer focuses the same textarea in Shell mode. Match its physical rows to the
     // chat agent/model line before delivering anything into the native terminal.
     const rows = await tmux.capturePane(h.pane.paneId);
@@ -273,13 +276,40 @@ export function createOpenCodeWindows(options: {
     if (!onRoute(h, s) || (epoch !== undefined && epoch !== s.routeEpoch)) throw Error('OpenCode terminal switched sessions.');
     if (s.activity !== 'idle' || s.draft !== expected) throw Error('OpenCode composer is busy or its draft changed.');
   }
-  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number) => void) {
+  async function applySelection(h: Holder, start: Snapshot, selection: OpenCodeSelection) {
+    ready(h, start, emptyDraft);
+    return chooseOpenCodeSelection(selection, {
+      async read() {
+        const sample = await fresh(h, false, selection.model ?? '');
+        if (!onRoute(h, sample) || sample.routeEpoch !== start.routeEpoch || sample.turn !== start.turn || sample.cursor !== start.cursor) {
+          throw Error('OpenCode session changed during selection.');
+        }
+        return sample;
+      },
+      async keys(keys) { await assertOwned(h); await tmux.sendKeys(h.pane.paneId, keys); },
+      async paste(text) { await assertOwned(h); await tmux.pasteText(h.pane.paneId, text); },
+      async composer(sample) {
+        if (sample.draft !== emptyDraft || sample.activity !== 'idle') throw Error('OpenCode composer is busy or has a draft.');
+        await composerFooter(h, sample);
+      },
+    });
+  }
+  async function select(h: Holder, selection: OpenCodeSelection, restore?: { lastUser: string | null }) {
+    return exclusive(h, async () => {
+      const start = await fresh(h);
+      if (restore && (start.lastUser?.id ?? null) !== restore.lastUser) throw Error('OpenCode conversation changed before restoring the selection.');
+      const { model, effort, agent } = await applySelection(h, start, selection);
+      return { model, effort, agent, lastUser: start.lastUser?.id ?? null };
+    });
+  }
+  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number) => void, _attachments?: undefined, selection?: OpenCodeSelection) {
     const text = input.replace(/\r\n?/g, '\n');
     if (!text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
     return exclusive(h, async () => {
       const start = await fresh(h);
       ready(h, start, emptyDraft);
       await composerFooter(h, start);
+      const applied = selection && await applySelection(h, start, selection);
       const expected = digest(text);
       await assertOwned(h);
       await tmux.pasteText(h.pane.paneId, text);
@@ -292,7 +322,8 @@ export function createOpenCodeWindows(options: {
       ready(h, draft, expected, start.routeEpoch);
       // Native v2 Linux can show the complete resumed draft before its input handler accepts Enter.
       await delay(250);
-      const beforeEnter = await fresh(h);
+      const beforeEnter = await fresh(h, false, applied ? selection?.model ?? '' : undefined);
+      applied?.verify(beforeEnter);
       ready(h, beforeEnter, expected, start.routeEpoch);
       await composerFooter(h, beforeEnter);
       await assertOwned(h);
@@ -317,8 +348,8 @@ export function createOpenCodeWindows(options: {
       throw Error('OpenCode submission has no confirmed native receipt.');
     });
   }
-  async function observe(h: Holder, after = 0) {
-    const s = await fresh(h, true);
+  async function observe(h: Holder, after = 0, selection = false) {
+    const s = await fresh(h, !selection, selection ? '' : undefined);
     if (!onRoute(h, s)) throw Error('OpenCode terminal switched sessions.');
     let events: Event[] = [];
     if (s.cursor > after) {
@@ -377,7 +408,7 @@ export function createOpenCodeWindows(options: {
     }
     return [...ids];
   }
-  return { ensure, find, send, observe, abort, close, listAppIds };
+  return { ensure, find, send, select, observe, abort, close, listAppIds };
 }
 
 /** Shared by providers and terminal/websocket callers to serialize input to each owned pane. */

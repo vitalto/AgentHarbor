@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+import { readSelection } from './selection.js';
+
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const eventTypes = [
   'session.created', 'session.inbox.enqueued', 'session.execution.started', 'session.execution.succeeded',
@@ -70,6 +72,8 @@ export default {
     }
     const dispose = eventTypes.map((type) => context.data.on(type, (event) => record(type, event)));
     let savedCursor = -1;
+    let selectionChallenge;
+    let selection = null;
     function observe() {
       const route = context.ui.router.current();
       const sessionID = route.sessionID ?? null;
@@ -104,8 +108,13 @@ export default {
       let challenge;
       try { challenge = readFileSync(join(dir, 'request'), 'utf8'); } catch { return; }
       const model = scoped ? context.ui.model.current() : null;
+      if (selectionChallenge !== challenge || !scoped) {
+        selection = scoped ? readSelection(context, focused, model, challenge) : null;
+        selectionChallenge = scoped ? challenge : undefined;
+      }
       const state = { generation, paneId, pid: process.pid, cwd: context.location.directory, route: route.type, sessionID,
         routeEpoch, firstSession, editor: draftDigest === null ? null : { y: focused.y, height: focused.height }, draft: draftDigest, activity, lastUser, receipt, challenge, cursor, turn: sessionID && turn?.sessionID === sessionID ? turn.seq : null,
+        selection,
         model: model ? { providerID: model.providerID, modelID: model.modelID, variant: model.variant ?? null } : null };
       const serialized = JSON.stringify(state);
       if (savedCursor !== cursor) {
