@@ -339,6 +339,11 @@ export function hasQueuedOpenCodeWork(sessionId: string): boolean {
   return openCodeQueues.has(sessionId);
 }
 
+/** Server Runtime lists admitted OpenCode input, including a FIFO waiting to open its first pane. */
+export function listQueuedOpenCodeAppIds(): string[] {
+  return [...openCodeQueues.keys()];
+}
+
 /** Server Runtime shares terminal input priority with the user FIFO. A follow-up already admitted wins. */
 export async function runUnqueuedOpenCodeAction(sessionId: string, action: () => Promise<boolean>): Promise<boolean> {
   if (hasQueuedOpenCodeWork(sessionId) || openCodeRuntimeInputs.has(sessionId)) return false;

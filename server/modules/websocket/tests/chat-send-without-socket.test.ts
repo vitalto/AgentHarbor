@@ -9,10 +9,11 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
 import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
-import { openCodeInputDigest, openCodeTerminal } from '@/modules/providers/index.js';
+import { createOpenCodeLifecycle, openCodeInputDigest, openCodeTerminal } from '@/modules/providers/index.js';
+import { openCodeWindows } from '@/modules/tmux/index.js';
 import { createChatRouter } from '@/modules/websocket/chat.routes.js';
 import { AppError } from '@/shared/utils.js';
-import { hasQueuedOpenCodeWork, runUnqueuedOpenCodeAction, sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
+import { hasQueuedOpenCodeWork, listQueuedOpenCodeAppIds, runUnqueuedOpenCodeAction, sendWithoutSocket } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
@@ -229,5 +230,37 @@ test('a follow-up arriving during Runtime input gets priority before Enter and k
     assert.equal(await automation, false, 'a newer user request vetoes the automatic Enter');
     assert.deepEqual(await user, { delivery: 'started' });
     assert.deepEqual(commands, ['next user prompt']);
+  });
+});
+
+test('shutdown discovery sees admitted OpenCode input before an owned pane exists, until it is cancelled', async t => {
+  await withSession({ busy: false }, async (_recorded, dependencies) => {
+    const id = 'queued-before-pane';
+    sessionsDb.createAppSession(id, 'opencode', '/fixture', 'Opening conversation');
+    const controller = new AbortController();
+    t.mock.method(openCodeTerminal, 'waitForInput', async (_id: string, signal: AbortSignal) => {
+      await once(signal, 'abort');
+      signal.throwIfAborted();
+    });
+    let releaseDiscovery!: () => void;
+    const nativeDiscovery = new Promise<void>(resolve => { releaseDiscovery = resolve; });
+    t.mock.method(openCodeWindows, 'listAppIds', async () => { await nativeDiscovery; return []; });
+    const runtime = createOpenCodeLifecycle({
+      isAppBusy: hasQueuedOpenCodeWork,
+      whenUnqueued: runUnqueuedOpenCodeAction,
+      listQueuedAppIds: listQueuedOpenCodeAppIds,
+    });
+    const shuttingDown = runtime.findUnfinishedAgents();
+    const sent = sendWithoutSocket(1, { sessionId: id, content: 'park before launch', clientMessageId: 'parked' }, dependencies, controller.signal);
+    try {
+      assert.equal(hasQueuedOpenCodeWork(id), true);
+      releaseDiscovery();
+      assert.deepEqual((await shuttingDown).map(agent => [agent.sessionId, agent.provider, agent.work]), [[id, 'opencode', 'turn']]);
+    } finally {
+      releaseDiscovery();
+      controller.abort();
+      await sent;
+    }
+    assert.deepEqual(await runtime.findUnfinishedAgents(), []);
   });
 });

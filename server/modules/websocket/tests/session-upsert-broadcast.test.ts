@@ -153,3 +153,22 @@ test('the watcher removes a natively archived OpenCode row from live sidebars', 
     assert.equal(connection.frames[0].providerSessionId, 'native-opencode');
   });
 });
+
+test('OpenCode upserts and archives carry the actual active project count', async () => {
+  await withIsolatedDatabase(async () => {
+    const projectPath = '/workspace/demo';
+    sessionsDb.createSession('ses_open', 'opencode', projectPath);
+    sessionsDb.createSession('claude-other', 'claude', projectPath);
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+    await broadcastSessionUpsertedBatch(['ses_open', 'claude-other']);
+    assert.equal(connection.frames[0].projectSessionTotal, 2);
+    assert.equal(connection.frames[1].projectSessionTotal, undefined);
+
+    sessionsDb.updateSessionIsArchived('ses_open', true);
+    await broadcastSessionUpsertedBatch(['ses_open']);
+    assert.equal(connection.frames[2].kind, 'session_archived');
+    assert.equal(connection.frames[2].projectSessionTotal, 1);
+    assert.equal(connection.frames[2].projectId, (connection.frames[0].project as { projectId: string }).projectId);
+  });
+});

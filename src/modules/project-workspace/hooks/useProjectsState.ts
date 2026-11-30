@@ -35,6 +35,7 @@ type SessionUpsertedEvent = ServerEvent & {
   sessionId: string;
   providerSessionId?: string | null;
   provider: LLMProvider;
+  projectSessionTotal?: number;
   session: ProjectSession;
   project: {
     projectId: string;
@@ -219,13 +220,20 @@ const getSessionAliasIds = (event: SessionUpsertedEvent): Set<string> => {
   return ids;
 };
 
-/**
- * Upserts one session into a project's normalized session list.
- *
- * Existing rows are updated in place (summary/lastActivity changes from the
- * watcher); new rows are prepended since the watcher only fires for sessions
- * with fresh activity. `sessionMeta.total` grows only on insert.
- */
+const applyProjectSessionTotal = (project: Project, total: number): Project => {
+  const hasMore = countLoadedProjectSessions(project) < total;
+  if (project.sessionMeta?.total === total && project.sessionMeta.hasMore === hasMore) return project;
+  return { ...project, sessionMeta: { ...project.sessionMeta, total, hasMore } };
+};
+
+/** Paged OpenCode deltas use the same second-resolution activity and session ID order as the server. */
+const isNewerProjectSession = (incoming: ProjectSession, existing: ProjectSession): boolean => {
+  const incomingTime = Math.floor(Date.parse(incoming.lastActivity ?? '') / 1000);
+  const existingTime = Math.floor(Date.parse(existing.lastActivity ?? '') / 1000);
+  return incomingTime > existingTime || incomingTime === existingTime && incoming.id > existing.id;
+};
+
+/** Updates visible rows and preserves the loaded prefix when OpenCode reconciles older sessions. */
 const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent): Project => {
   const sessions = project.sessions ?? [];
   const aliasIds = getSessionAliasIds(event);
@@ -235,6 +243,13 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
     __provider: event.provider,
   };
   const existingIndex = sessions.findIndex((session) => aliasIds.has(String(session.id)));
+  const total = event.projectSessionTotal;
+
+  // Loading an older row outside the current page would advance the offset past an unseen row.
+  if (existingIndex < 0 && total !== undefined && project.sessionMeta?.hasMore && sessions.length > 0
+    && sessions.every(session => isNewerProjectSession(session, normalizedSession))) {
+    return applyProjectSessionTotal(project, total);
+  }
 
   let nextSessions: ProjectSession[];
   let inserted = false;
@@ -268,7 +283,7 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
     }
 
     if (!changed) {
-      return project;
+      return total === undefined ? project : applyProjectSessionTotal(project, total);
     }
   } else {
     nextSessions = [normalizedSession, ...sessions];
@@ -276,13 +291,9 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
   }
 
   const next: Project = { ...project, sessions: nextSessions };
+  if (total !== undefined) return applyProjectSessionTotal(next, total);
   if (inserted) {
-    const total = Number(project.sessionMeta?.total ?? 0) + 1;
-    next.sessionMeta = {
-      ...project.sessionMeta,
-      total,
-      hasMore: countLoadedProjectSessions(next) < total,
-    };
+    return applyProjectSessionTotal(next, Number(project.sessionMeta?.total ?? 0) + 1);
   }
 
   return next;
@@ -699,8 +710,10 @@ export function useProjectsState({
         const nativeId = typeof event.providerSessionId === 'string' ? event.providerSessionId : null;
         setProjects((previous) => {
           const next = previous.map((project) => {
-            const updated = removeSessionFromProject(project, eventSessionId);
-            return nativeId && nativeId !== eventSessionId ? removeSessionFromProject(updated, nativeId) : updated;
+            let updated = removeSessionFromProject(project, eventSessionId);
+            if (nativeId && nativeId !== eventSessionId) updated = removeSessionFromProject(updated, nativeId);
+            return project.projectId === event.projectId && typeof event.projectSessionTotal === 'number'
+              ? applyProjectSessionTotal(updated, event.projectSessionTotal) : updated;
           });
           return next.some((project, index) => project !== previous[index]) ? next : previous;
         });

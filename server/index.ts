@@ -31,7 +31,7 @@ import {
     startIdleReaper,
     writeHookSettings,
 } from '@/modules/tmux/index.js';
-import { chatRunRegistry, createChatRouter, createWebSocketServer, hasQueuedOpenCodeWork, runUnqueuedOpenCodeAction,
+import { chatRunRegistry, createChatRouter, createWebSocketServer, hasQueuedOpenCodeWork, listQueuedOpenCodeAppIds, runUnqueuedOpenCodeAction,
     type ChatWebSocketDependencies } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
@@ -410,6 +410,7 @@ async function startServer() {
         loadStoredAgentSettings();
         const openCodeLifecycle = createOpenCodeLifecycle({
             isAppBusy: id => chatRunRegistry.isProcessing(id) || hasQueuedOpenCodeWork(id),
+            listQueuedAppIds: listQueuedOpenCodeAppIds,
             whenUnqueued: runUnqueuedOpenCodeAction,
         });
         startIdleReaper((providerSessionId) => {

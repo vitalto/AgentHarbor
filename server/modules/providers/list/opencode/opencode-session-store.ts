@@ -39,6 +39,8 @@ type SessionRow = {
   project_vcs: string | null;
 };
 
+type IndexedSessionRow = SessionRow & { message_revision: string; part_revision: string };
+
 type HistoryRow = {
   id: string;
   session_id: string;
@@ -276,11 +278,21 @@ export function createOpenCodeSessionStore(profile: Profile) {
       `, [id]);
       return result.ok ? parseData(result.value[0]?.model ?? null) : null;
     },
-    async readSession(id: string) {
+    async readSession(id: string, ancestorId?: string) {
+      // A repeated link ends the UNION without finding a root. Only a complete, acyclic lineage is trusted.
+      const ancestry = ancestorId === undefined ? '' : `WITH RECURSIVE lineage(id, parent_id) AS (
+        SELECT id, parent_id FROM session_v2 WHERE id = ?
+        UNION
+        SELECT node.id, node.parent_id FROM session_v2 node JOIN lineage ON node.id = lineage.parent_id
+      )`;
       const result = await query<SessionRow>(`
+        ${ancestry}
         SELECT ${sessionColumns} FROM session_v2 s LEFT JOIN project p ON p.id = s.project_id
         WHERE s.id = ?
-      `, [id]);
+        ${ancestorId === undefined ? '' : `AND s.id <> ?
+          AND EXISTS (SELECT 1 FROM lineage WHERE id = ?)
+          AND EXISTS (SELECT 1 FROM lineage WHERE parent_id IS NULL)`}
+      `, ancestorId === undefined ? [id] : [id, id, ancestorId, ancestorId]);
       if (!result.ok) return result;
       const [row] = result.value;
       return { ok: true, value: row ? mapSession(row, profile.toLocalPath) : null } as const;
@@ -311,15 +323,20 @@ export function createOpenCodeSessionStore(profile: Profile) {
           UNION SELECT session_id FROM session_message WHERE session_id > ? AND time_updated >= ?
           UNION SELECT session_id FROM session_part WHERE session_id > ? AND time_updated >= ?
         )`;
-      const result = await query<SessionRow>(`
+      // These small source versions also move when a late write does not change MAX(time_updated).
+      const result = await query<IndexedSessionRow>(`
         ${recent}
-        SELECT ${sessionColumns}
+        SELECT ${sessionColumns},
+          (SELECT json_array(COUNT(*), COALESCE(SUM(time_updated), 0)) FROM session_message WHERE session_id = s.id) AS message_revision,
+          (SELECT json_array(COUNT(*), COALESCE(SUM(time_updated), 0)) FROM session_part WHERE session_id = s.id) AS part_revision
         FROM session_v2 s LEFT JOIN project p ON p.id = s.project_id
         ${since === undefined ? 'WHERE s.id > ?' : 'INNER JOIN recent ON recent.id = s.id'}
         ORDER BY s.id LIMIT ?
       `, since === undefined ? [after, limit + 1] : [after, since, after, since, after, since, limit + 1]);
       if (!result.ok) return result;
-      const sessions = result.value.slice(0, limit).map((row) => mapSession(row, profile.toLocalPath));
+      const sessions = result.value.slice(0, limit).map(row => ({
+        ...mapSession(row, profile.toLocalPath), messageRevision: row.message_revision, partRevision: row.part_revision,
+      }));
       const nextAfterId = result.value.length > limit ? sessions[limit - 1].id : null;
       return { ok: true, value: { sessions, nextAfterId } } as const;
     },

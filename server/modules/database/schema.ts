@@ -295,6 +295,7 @@ ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
 CREATE TABLE IF NOT EXISTS opencode_sources (
   native_id TEXT NOT NULL, database_path TEXT NOT NULL, app_id TEXT NOT NULL,
   suppressed INTEGER NOT NULL DEFAULT 0, native_archived INTEGER NOT NULL DEFAULT 0, local_archived INTEGER NOT NULL DEFAULT 0,
+  index_revision TEXT,
   PRIMARY KEY (database_path, native_id)
 );
 CREATE INDEX IF NOT EXISTS opencode_sources_app ON opencode_sources(app_id);

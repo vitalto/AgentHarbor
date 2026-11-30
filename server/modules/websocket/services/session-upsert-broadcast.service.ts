@@ -10,6 +10,8 @@ type OpenCodeSessionArchivedEvent = {
   sessionId: string;
   providerSessionId: string | null;
   provider: 'opencode';
+  projectId?: string;
+  projectSessionTotal?: number;
   timestamp: string;
 };
 
@@ -37,6 +39,8 @@ async function buildSessionUpsertedEvent(
   const row = sessionsDb.getSessionByProviderSessionId(sessionIdOrProviderSessionId)
     ?? sessionsDb.getSessionById(sessionIdOrProviderSessionId);
   if (!row) return null;
+  const projectPath = row.project_path;
+  const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
   if (row.isArchived) {
     if (!announceArchives || row.provider !== 'opencode') return null;
     return {
@@ -44,12 +48,11 @@ async function buildSessionUpsertedEvent(
       sessionId: row.session_id,
       providerSessionId: row.provider_session_id ?? null,
       provider: 'opencode',
+      ...(project && projectPath && { projectId: project.project_id, projectSessionTotal: sessionsDb.countSessionsByProjectPath(projectPath) }),
       timestamp: new Date().toISOString(),
     };
   }
 
-  const projectPath = row.project_path;
-  const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
   const displayName = project?.custom_project_name?.trim()
     ? project.custom_project_name
     : await generateDisplayName(path.basename(projectPath ?? '') || (projectPath ?? ''), projectPath);
@@ -61,6 +64,7 @@ async function buildSessionUpsertedEvent(
     // The column is a plain TEXT and typed as `string` on the row, but only
     // provider adapters ever write it.
     provider: row.provider as SessionUpsertedEvent['provider'],
+    ...(projectPath && row.provider === 'opencode' && { projectSessionTotal: sessionsDb.countSessionsByProjectPath(projectPath) }),
     session: {
       id: row.session_id,
       summary: row.custom_name || '',
@@ -110,6 +114,7 @@ export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: str
 export async function broadcastSessionUpsertedBatch(
   sessionIds: Iterable<string>,
 ): Promise<void> {
+  if (!connectedClients.size) return;
   const payloads: string[] = [];
   for (const sessionId of sessionIds) {
     const event = await buildSessionUpsertedEvent(sessionId, { announceArchives: true });

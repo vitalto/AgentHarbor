@@ -3,8 +3,8 @@ import { getConnection } from '@/modules/database/connection.js';
 /** Used by Providers and the chat gateway to retain native source identity, deletion and input receipts across reconnects. */
 export const openCodeDb = {
   source(database: string, id: string) {
-    return getConnection().prepare('SELECT app_id, suppressed, native_archived, local_archived FROM opencode_sources WHERE database_path = ? AND native_id = ?')
-      .get(database, id) as { app_id: string; suppressed: number; native_archived: number; local_archived: number } | undefined;
+    return getConnection().prepare('SELECT app_id, suppressed, native_archived, local_archived, index_revision FROM opencode_sources WHERE database_path = ? AND native_id = ?')
+      .get(database, id) as { app_id: string; suppressed: number; native_archived: number; local_archived: number; index_revision: string | null } | undefined;
   },
   claimProfile(appId: string, database: string) {
     getConnection().prepare('INSERT OR IGNORE INTO opencode_app_profiles(app_id,database_path) VALUES(?,?)').run(appId, database);
@@ -14,10 +14,11 @@ export const openCodeDb = {
     return (getConnection().prepare(`SELECT database_path FROM opencode_app_profiles WHERE app_id=?
       UNION ALL SELECT database_path FROM opencode_sources WHERE app_id=? AND suppressed=0 LIMIT 1`).get(appId, appId) as { database_path: string } | undefined)?.database_path;
   },
-  bind(database: string, nativeId: string, appId: string, archived = false) {
-    getConnection().prepare(`INSERT INTO opencode_sources(database_path,native_id,app_id,native_archived) VALUES(?,?,?,?)
-      ON CONFLICT(database_path,native_id) DO UPDATE SET app_id=excluded.app_id, native_archived=excluded.native_archived`)
-      .run(database, nativeId, appId, Number(archived));
+  bind(database: string, nativeId: string, appId: string, archived = false, indexRevision: string | null = null) {
+    getConnection().prepare(`INSERT INTO opencode_sources(database_path,native_id,app_id,native_archived,index_revision) VALUES(?,?,?,?,?)
+      ON CONFLICT(database_path,native_id) DO UPDATE SET app_id=excluded.app_id, native_archived=excluded.native_archived,
+        index_revision=COALESCE(excluded.index_revision,opencode_sources.index_revision)`)
+      .run(database, nativeId, appId, Number(archived), indexRevision);
   },
   setLocalArchive(appId: string, archived: boolean) {
     getConnection().prepare('UPDATE opencode_sources SET local_archived=? WHERE app_id=? AND suppressed=0').run(Number(archived), appId);

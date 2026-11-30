@@ -13,7 +13,7 @@ type FindOpenCodeAgents = ReturnType<typeof createOpenCodeLifecycle>['findUnfini
 let findOpenCodeAgents: FindOpenCodeAgents = async () => [];
 
 async function findWatchedAgents(): Promise<WatchedAgent[]> {
-  const [claude, threads, opencode] = await Promise.all([findUnfinishedAgents(), listCodexLiveThreads(), findOpenCodeAgents()]);
+  const [claude, threads] = await Promise.all([findUnfinishedAgents(), listCodexLiveThreads()]);
   const agents: Array<UnfinishedAgent & { provider: WatchedAgent['provider'] }> = claude.map(agent => ({ ...agent, provider: 'claude' }));
   for (const thread of threads) {
     let work: UnfinishedAgent['work'];
@@ -27,7 +27,8 @@ async function findWatchedAgents(): Promise<WatchedAgent[]> {
     const session = sessionsDb.getSessionByProviderSessionId(agent.providerSessionId);
     return { ...agent, sessionId: session?.session_id ?? null, title: session?.custom_name ?? null };
   });
-  return [...watched, ...opencode];
+  // OpenCode samples its FIFO last, including sends that were admitted during the other providers' reads.
+  return [...watched, ...await findOpenCodeAgents()];
 }
 
 const shutdownWhenIdle = createShutdownWhenIdle({

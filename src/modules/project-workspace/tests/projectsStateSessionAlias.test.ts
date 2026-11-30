@@ -207,3 +207,26 @@ test('an archive delta removes both session spellings and preserves the other pr
   assert.deepEqual(result.current.projects[0]?.sessions?.map(({ id }) => id), ['keep']);
   assert.equal(result.current.projects[0]?.sessionMeta?.total, 1);
 });
+
+test('OpenCode deltas keep the authoritative project total and the loaded pagination boundary', async () => {
+  const project = buildProject(Array.from({ length: 20 }, (_, i) => ({
+    id: `open-${i}`, summary: 'indexed', lastActivity: new Date(1000 - i).toISOString(), __provider: 'opencode' as const,
+  })));
+  project.sessionMeta = { total: 25, hasMore: true };
+  respondWith([project]);
+  const { result } = await renderProjectsState(vi.fn(), 'open-0');
+  await waitFor(() => assert.equal(result.current.projects[0]?.sessions?.length, 20));
+  const older = { ...buildUpsert(null), sessionId: 'older', provider: 'opencode', projectSessionTotal: 25,
+    session: { ...buildUpsert(null).session, id: 'older', lastActivity: new Date(900).toISOString() } };
+  act(() => emit(older));
+  assert.equal(result.current.projects[0]?.sessions?.length, 20);
+  assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 25, hasMore: true });
+
+  act(() => emit({ ...older, session: { ...older.session, lastActivity: new Date(2000).toISOString() } }));
+  assert.equal(result.current.projects[0]?.sessions?.[0]?.id, 'older');
+  assert.equal(result.current.projects[0]?.sessions?.length, 21);
+  assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 25, hasMore: true });
+
+  act(() => emit({ kind: 'session_archived', sessionId: 'unloaded-archived', provider: 'opencode', projectId: project.projectId, projectSessionTotal: 24 }));
+  assert.deepEqual(result.current.projects[0]?.sessionMeta, { total: 24, hasMore: true });
+});

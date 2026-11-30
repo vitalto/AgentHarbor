@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { createOpenCodeLifecycle } from '@/modules/providers/index.js';
 import type { PowerControl } from '@/modules/power/power-control.js';
 import { createShutdownWhenIdle } from '@/modules/power/shutdown-when-idle.service.js';
-import type { UnfinishedAgent } from '@/modules/tmux/index.js';
+import { openCodeWindows, type UnfinishedAgent } from '@/modules/tmux/index.js';
 
 const QUIET_PERIOD_MS = 120_000;
 const busyAgent: UnfinishedAgent = { providerSessionId: 'session-1', cwd: '/home/alice/sandbox', work: 'turn' };
@@ -59,6 +61,40 @@ test('nothing happens while it is not armed', async () => {
   advance(QUIET_PERIOD_MS);
   await service.check();
   assert.deepEqual(shutdownDelays, []);
+});
+
+test('a queued OpenCode send blocks the mock shutdown throughout the quiet period even before launch', async t => {
+  const appId = 'opening-opencode';
+  t.mock.method(openCodeWindows, 'listAppIds', async () => []);
+  t.mock.method(sessionsDb, 'getSessionById', () => null);
+  let queued = false;
+  let clock = 0;
+  let scheduled = 0;
+  const runtime = createOpenCodeLifecycle({
+    listQueuedAppIds: () => queued ? [appId] : [],
+    isAppBusy: () => queued,
+    whenUnqueued: async () => false,
+  });
+  const service = createShutdownWhenIdle({
+    findUnfinishedAgents: runtime.findUnfinishedAgents,
+    powerControl: { scheduleShutdown: async () => { scheduled++; }, cancelShutdown: async () => {} },
+    now: () => clock,
+    notify: () => {},
+    quietPeriodMs: QUIET_PERIOD_MS,
+  });
+  await service.arm(null);
+  clock += QUIET_PERIOD_MS;
+  queued = true;
+  await service.check();
+  assert.equal(scheduled, 0);
+  assert.deepEqual(service.getState().unfinishedAgents.map(agent => [agent.providerSessionId, agent.work]), [[appId, 'turn']]);
+
+  queued = false;
+  await service.check();
+  assert.equal(scheduled, 0, 'cancellation starts a fresh quiet period');
+  clock += QUIET_PERIOD_MS;
+  await service.check();
+  assert.equal(scheduled, 1);
 });
 
 test('failed work discovery interrupts the quiet period even when previous agents looked idle', async () => {

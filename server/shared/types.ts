@@ -277,6 +277,8 @@ export type SessionUpsertedEvent = {
   sessionId: string;
   providerSessionId: string | null;
   provider: LLMProvider;
+  /** Active project count from the pagination query when supplied by the native OpenCode index. */
+  projectSessionTotal?: number;
   session: {
     id: string;
     summary: string;

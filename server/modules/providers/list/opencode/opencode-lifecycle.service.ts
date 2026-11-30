@@ -73,8 +73,9 @@ function planRetry(reading: ManagedReading, now: number) {
 }
 
 /** Server injects the Chat FIFO guard. Runtime uses the same native owner, composer and receipt as Chat and Terminal. */
-export function createOpenCodeLifecycle({ isAppBusy, whenUnqueued, now = Date.now }: {
+export function createOpenCodeLifecycle({ isAppBusy, listQueuedAppIds = () => [], whenUnqueued, now = Date.now }: {
   isAppBusy: (id: string) => boolean;
+  listQueuedAppIds?: () => string[];
   whenUnqueued: (id: string, action: () => Promise<boolean>) => Promise<boolean>;
   now?: () => number;
 }) {
@@ -111,12 +112,21 @@ export function createOpenCodeLifecycle({ isAppBusy, whenUnqueued, now = Date.no
 
   return {
     async findUnfinishedAgents() {
-      return (await readings()).flatMap(({ appId, session, reading }) => {
+      const observed = await readings();
+      // Take the FIFO snapshot after native discovery. Admission can start before tmux even exists.
+      const observedIds = new Set(observed.map(item => item.appId));
+      const queued = listQueuedAppIds().filter(appId => !observedIds.has(appId)).map(appId => {
+        const session = sessionsDb.getSessionById(appId);
+        return { provider: 'opencode' as const, work: 'turn' as const, providerSessionId: session?.provider_session_id ?? appId,
+          cwd: session?.project_path ?? null, sessionId: session?.session_id ?? null, title: session?.custom_name ?? null };
+      });
+      const panes = observed.flatMap(({ appId, session, reading }) => {
         const work = workOf(appId, reading);
         if (!work) return [];
         return [{ provider: 'opencode' as const, work, providerSessionId: reading?.holder.sessionId ?? appId,
           cwd: reading?.holder.cwd ?? null, sessionId: session?.session_id ?? null, title: session?.custom_name ?? null }];
       });
+      return [...panes, ...queued];
     },
 
     async sweepIdle() {

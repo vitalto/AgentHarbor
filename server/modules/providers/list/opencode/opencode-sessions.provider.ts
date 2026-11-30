@@ -1,4 +1,6 @@
-import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
+import { createHash } from 'node:crypto';
+
+import { getConnection, openCodeDb, sessionsDb } from '@/modules/database/index.js';
 import { resolveOpenCodeProfile, type OpenCodeProfile } from '@/modules/tmux/index.js';
 import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
 import { isImageAttachmentDescriptor, normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
@@ -44,31 +46,40 @@ export class OpenCodeSessions implements IProviderSessions {
 
   async readSubagentActivity(sessionId: string, agentId: string): Promise<WorkflowAgentActivity | null> {
     const session = sessionsDb.getSessionById(sessionId);
-    if (!session?.provider_session_id || !/^ses_[\w-]+$/.test(agentId)) return null;
+    if (session?.provider !== 'opencode' || !session.provider_session_id || !/^ses_[\w-]+$/.test(agentId)) return null;
     const store = createOpenCodeSessionStore(await openCodeProfileFor(sessionId, session.project_path ?? undefined, { readOnly: true }));
-    const child = await store.readSession(agentId);
-    if (!child.ok || child.value?.parentId !== session.provider_session_id) return null;
+    const child = await store.readSession(agentId, session.provider_session_id);
+    if (!child.ok || !child.value) return null;
     const { value } = child;
-    const messages = await store.readMessages(agentId, { limit: 250 });
-    const activity: SubagentActivity[] = [];
-    const tools = new Map<string, SubagentActivity>();
-    if (messages.ok) for (const raw of messages.value.messages) {
-      for (const row of this.normalizeMessage(raw, sessionId)) {
-        if (row.role === 'assistant' && (row.kind === 'text' || row.kind === 'thinking')) {
-          activity.push({ kind: row.kind, timestamp: row.timestamp, content: row.content });
-        } else if (row.kind === 'tool_use' && row.toolId) {
-          const tool: SubagentActivity = { kind: 'tool', timestamp: row.timestamp, toolId: row.toolId, toolName: row.toolName, toolInput: row.toolInput };
-          activity.push(tool);
-          tools.set(row.toolId, tool);
-        } else if (row.kind === 'tool_result' && row.toolId) {
-          const tool = tools.get(row.toolId);
-          if (tool && row.toolResult) tool.toolResult = row.toolResult;
+    let activity: SubagentActivity[] = [];
+    let activityCount = 0;
+    let after: { seq: number; id: string } | undefined;
+    do {
+      const messages = await store.readMessages(agentId, { after, limit: 250 });
+      if (!messages.ok) throw new AppError('OpenCode history is temporarily unavailable.', { code: 'OPENCODE_HISTORY_UNAVAILABLE', statusCode: 503 });
+      const page: SubagentActivity[] = [];
+      for (const raw of messages.value.messages) {
+        const tools = new Map<string, SubagentActivity>();
+        for (const row of this.normalizeMessage(raw, sessionId)) {
+          if (row.role === 'assistant' && (row.kind === 'text' || row.kind === 'thinking')) {
+            page.push({ kind: row.kind, timestamp: row.timestamp, content: row.content });
+          } else if (row.kind === 'tool_use' && row.toolId) {
+            const tool: SubagentActivity = { kind: 'tool', timestamp: row.timestamp, toolId: row.toolId, toolName: row.toolName, toolInput: row.toolInput };
+            page.push(tool);
+            tools.set(row.toolId, tool);
+          } else if (row.kind === 'tool_result' && row.toolId) {
+            const tool = tools.get(row.toolId);
+            if (tool && row.toolResult) tool.toolResult = row.toolResult;
+          }
         }
       }
-    }
+      activityCount += page.length;
+      activity = [...activity, ...page].slice(-100);
+      after = messages.value.nextAfter ?? undefined;
+    } while (after);
     const status = (value.timeBusy ?? 0) > (value.timeIdle ?? 0) ? 'running'
       : value.idleOutcome === 'succeeded' ? 'completed' : value.idleOutcome === 'failed' ? 'failed' : 'stopped';
-    return { agent: { id: agentId, label: value.title ?? undefined, status }, activity: activity.slice(-100), activityCount: activity.length };
+    return { agent: { id: agentId, label: value.title ?? undefined, status }, activity, activityCount };
   }
 
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[] {
@@ -142,19 +153,40 @@ export class OpenCodeSessions implements IProviderSessions {
 
 /** Indexes native top-level sessions with exact source and native ID, retaining app-only archives and removals. */
 export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer {
+  private readonly scans = new Map<string, Promise<string[]>>();
+
+  constructor(private readonly announce?: (ids: string[]) => Promise<void>) {}
+
   async scan(profile: OpenCodeProfile, changedSince?: number): Promise<string[]> {
-    const store = createOpenCodeSessionStore(profile);
     const database = profile.toLocalPath(profile.paths.database);
+    // A watcher and initial synchronization can request the same source together.
+    const scan = (this.scans.get(database) ?? Promise.resolve()).catch(() => undefined)
+      .then(() => this.scanSource(profile, database, changedSince));
+    this.scans.set(database, scan);
+    try { return await scan; } finally {
+      if (this.scans.get(database) === scan) this.scans.delete(database);
+    }
+  }
+
+  private async scanSource(profile: OpenCodeProfile, database: string, changedSince?: number): Promise<string[]> {
+    const store = createOpenCodeSessionStore(profile);
     let afterId: string | undefined;
-    const ids = [];
+    type IndexedRows = Extract<Awaited<ReturnType<typeof store.listSessions>>, { ok: true }>['value']['sessions'];
+    const sessions: IndexedRows = [];
     do {
       const result = await store.listSessions({ afterId, changedSince, limit: 250 });
       if (!result.ok) {
-        if (result.reason === 'missing') return ids;
+        if (result.reason === 'missing') return [];
         throw Error('OpenCode native session index unavailable.');
       }
-      for (const row of result.value.sessions) {
-        if (row.parentId || !row.localDirectory) continue;
+      sessions.push(...result.value.sessions.filter(row => !row.parentId && row.localDirectory));
+      afterId = result.value.nextAfterId ?? undefined;
+    } while (afterId);
+
+    // Publish a scan's revisions only after every native page is readable, so an interrupted scan can retry them all.
+    return getConnection().transaction(() => {
+      const ids: string[] = [];
+      for (const row of sessions) {
         const source = openCodeDb.source(database, row.id);
         if (source?.suppressed) continue;
         const previous = sessionsDb.getSessionByProviderSessionId(row.id);
@@ -163,24 +195,35 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
         if (previousDatabase && previousDatabase !== database) continue;
         const occupied = !previous && sessionsDb.getSessionById(row.id);
         if (occupied && occupied.provider !== 'opencode') continue;
+        const indexed = previous || occupied;
+        const archived = row.timeArchived !== null;
+        const localArchived = source ? Boolean(source.local_archived) : Boolean(indexed && indexed.isArchived);
+        const hidden = archived || localArchived;
+        const revision = createHash('sha256').update(JSON.stringify(row)).digest('hex');
+        if (indexed && source?.index_revision === revision && source.app_id === indexed.session_id
+          && Boolean(source.native_archived) === archived && Boolean(indexed.isArchived) === hidden) continue;
         const appId = sessionsDb.createSession(row.id, 'opencode', row.localDirectory, row.title ?? undefined,
           new Date(row.timeCreated).toISOString(), new Date(row.changedAt).toISOString(), null, Boolean(row.title));
-        const archived = row.timeArchived !== null;
-        const localArchived = source ? Boolean(source.local_archived) : Boolean(previous?.isArchived);
-        openCodeDb.bind(database, row.id, appId, archived);
+        openCodeDb.bind(database, row.id, appId, archived, revision);
         if (!source && localArchived) openCodeDb.setLocalArchive(appId, true);
-        if (localArchived || archived) sessionsDb.updateSessionIsArchived(appId, true);
+        if (hidden) sessionsDb.updateSessionIsArchived(appId, true);
         else if (source?.native_archived) sessionsDb.updateSessionIsArchived(appId, false);
-        ids.push(appId);
+        if (!hidden || indexed && !indexed.isArchived) ids.push(appId);
       }
-      afterId = result.value.nextAfterId ?? undefined;
-    } while (afterId);
-    return ids;
+      return ids;
+    })();
   }
 
   async synchronize() {
     const profile = await resolveOpenCodeProfile();
-    return profile ? (await this.scan(profile)).length : 0;
+    if (!profile) return 0;
+    const changed = await this.scan(profile);
+    // Project reads also synchronize the index. Other connected clients still need those same deltas.
+    if (changed.length) {
+      const announce = this.announce ?? (await import('@/modules/websocket/index.js')).broadcastSessionUpsertedBatch;
+      await announce(changed);
+    }
+    return changed.length;
   }
   async synchronizeFile() { return null; }
 }
