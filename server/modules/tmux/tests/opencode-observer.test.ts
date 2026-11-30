@@ -35,11 +35,15 @@ test('observer publishes bounded route-scoped events, private receipts and an ex
     const emit = (type: string, data: object) => handlers.get(type)!({ data });
     emit('session.created', { sessionID: 'ses_1' });
     emit('session.inbox.enqueued', { sessionID: 'ses_1', inboxID: user.id, item: { type: 'user', payload: { text: user.text, files: user.files } } });
+    const acceptedFiles = user.files;
+    user.files = [];
     route.type = 'session';
     route.sessionID = 'ses_1';
     emit('session.text.delta', { sessionID: 'foreign', delta: 'foreign text' });
     for (let i = 0; i < 350; i++) emit('session.text.delta', { sessionID: 'ses_1', assistantMessageID: 'msg_2', ordinal: 1, delta: 'x'.repeat(800) });
     emit('session.tool.success', { sessionID: 'ses_1', id: 'tool', content: 'z'.repeat(250_000) });
+    await delay(100);
+    user.files = acceptedFiles;
     const nonce = randomUUID();
     await fs.writeFile(path.join(dir, 'request'), nonce);
     const end = Date.now() + 2000;

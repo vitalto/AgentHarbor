@@ -6,8 +6,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { parse, type ParseError } from 'jsonc-parser';
 
+import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import { findApplicationRoot } from '@/shared/index.js';
 
+import { releaseOpenCodeAttachments, stageOpenCodeAttachments } from './opencode-attachments.js';
 import { readAgentConfig } from './agent-config.js';
 import { openCodeTerminalEnvironment, resolveOpenCodeProfile, withOpenCodeTerminalLaunch, type OpenCodeProfile } from './opencode-cli.js';
 import { tmuxService, type AgentPane, type TmuxService } from './tmux.service.js';
@@ -273,30 +275,87 @@ export function createOpenCodeWindows(options: {
     if (!onRoute(h, s) || (epoch !== undefined && epoch !== s.routeEpoch)) throw Error('OpenCode terminal switched sessions.');
     if (s.activity !== 'idle' || s.draft !== expected) throw Error('OpenCode composer is busy or its draft changed.');
   }
-  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number, receiptDigest: string) => void) {
+  async function send(h: Holder, input: string, beforeSubmit?: (beforeCursor: number, receiptDigest: string) => void,
+    attachments: ChatAttachmentDescriptor[] = []) {
     const text = input.replace(/\r\n?/g, '\n');
-    if (!text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
+    if ((!text && !attachments.length) || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) throw Error('Unsupported control character or empty OpenCode prompt.');
     return exclusive(h, async () => {
       const start = await fresh(h);
       ready(h, start, emptyDraft);
       await composerFooter(h, start);
-      const expected = digest(text);
-      await assertOwned(h);
-      await tmux.pasteText(h.pane.paneId, text);
-      const end = Date.now() + 2500;
-      let draft = await fresh(h);
-      while (draft.draft === emptyDraft && Date.now() < end) {
-        ready(h, draft, emptyDraft, start.routeEpoch);
-        draft = await fresh(h);
+      await releaseOpenCodeAttachments(h.cwd, dir(h));
+      const files = attachments.length ? await stageOpenCodeAttachments(h.cwd, dir(h), attachments) : [];
+      let prefix = '';
+      let imageCount = 0;
+      const uris: string[] = [];
+      const verify = async (value: string) => {
+        const state = await fresh(h);
+        ready(h, state, digest(value), start.routeEpoch);
+        await composerFooter(h, state);
+        return state;
+      };
+      const waitForDraft = async (before: string, after: string) => {
+        const end = Date.now() + 2500;
+        let draft = await fresh(h);
+        while (draft.draft === digest(before) && Date.now() < end) {
+          ready(h, draft, digest(before), start.routeEpoch);
+          draft = await fresh(h);
+        }
+        ready(h, draft, digest(after), start.routeEpoch);
+      };
+      for (const file of files) {
+        const native = (h.windows ? path.win32 : path.posix).join(h.nativeCwd, file.relative);
+        uris.push(pathToFileURL(native, { windows: h.windows }).href);
+        try {
+          await verify(prefix);
+          if (file.image) {
+            await tmux.pasteText(h.pane.paneId, native);
+            const next = prefix + '[Image ' + (++imageCount) + '] ';
+            await waitForDraft(prefix, next);
+            prefix = next;
+          } else {
+            // A bracketed path paste is plain text. An actual @ key opens OpenCode's file picker.
+            await tmux.sendKeys(h.pane.paneId, ['@']);
+            await waitForDraft(prefix, prefix + '@');
+            await verify(prefix + '@');
+            await tmux.sendKeys(h.pane.paneId, [file.relative]);
+            const query = prefix + '@' + file.relative;
+            await waitForDraft(prefix + '@', query);
+            const until = Date.now() + 8000;
+            for (;;) {
+              const state = await verify(query);
+              const rows = await tmux.capturePane(h.pane.paneId);
+              // The menu ends one border row above the focused editor. Enter is safe only with one exact result.
+              const option = (row: string | undefined) => /^\s*┃\s*([^┃]+?)\s*┃/.exec(row ?? '')?.[1].trim();
+              const last = state.editor!.y - 2;
+              if (option(rows[last]) === file.relative && !option(rows[last - 1])) break;
+              if (Date.now() >= until) throw Error('Exact file picker row unavailable.');
+              await sleep();
+            }
+            await assertOwned(h);
+            await tmux.sendKeys(h.pane.paneId, ['Enter']);
+            await waitForDraft(query, query + ' ');
+            prefix = query + ' ';
+          }
+        } catch (error) {
+          throw Error('OpenCode did not accept attachment ' + file.display + '. ' + (error instanceof Error ? error.message : ''));
+        }
       }
-      ready(h, draft, expected, start.routeEpoch);
+      if (text) {
+        await verify(prefix);
+        await tmux.pasteText(h.pane.paneId, text);
+        await waitForDraft(prefix, prefix + text);
+      }
+      const submittedText = prefix + text;
+      const expected = digest(submittedText);
+      const receiptDigest = uris.length ? digest('\0' + JSON.stringify([submittedText, uris])) : expected;
       // Native v2 Linux can show the complete resumed draft before its input handler accepts Enter.
       await delay(250);
       const beforeEnter = await fresh(h);
       ready(h, beforeEnter, expected, start.routeEpoch);
       await composerFooter(h, beforeEnter);
       await assertOwned(h);
-      beforeSubmit?.(beforeEnter.cursor, expected);
+      beforeSubmit?.(beforeEnter.cursor, receiptDigest);
       await tmux.sendKeys(h.pane.paneId, ['Enter']);
       const timeout = Date.now() + 8000;
       do {
@@ -306,9 +365,10 @@ export function createOpenCodeWindows(options: {
           const destination = h.sessionId ?? s.firstSession;
           if (s.sessionID && ((destination && s.sessionID !== destination) || s.routeEpoch !== start.routeEpoch + (h.sessionId ? 0 : 1))) throw Error('OpenCode terminal switched sessions.');
           if (s.route === 'session' && destination && s.sessionID === destination && receipt && receipt.seq > beforeEnter.cursor
-            && receipt.sessionID === destination && receipt.digest === expected && s.lastUser?.id === receipt.id && s.lastUser.digest === expected) {
+            && receipt.sessionID === destination && receipt.digest === receiptDigest && s.lastUser?.id === receipt.id && s.lastUser.digest === receiptDigest) {
             await assertOwned(h);
             h.sessionId = destination;
+            if (files.length) await releaseOpenCodeAttachments(h.cwd, dir(h));
             return { sessionId: destination, messageId: receipt.id, receiptCursor: receipt.seq };
           }
         }
@@ -361,6 +421,7 @@ export function createOpenCodeWindows(options: {
     return exclusive(h, async () => {
       if (!onRoute(h, await fresh(h))) throw Error('OpenCode terminal switched sessions.');
       await tmux.killPane(h.pane.paneId);
+      await releaseOpenCodeAttachments(h.cwd, dir(h));
       await removeFiles(dir(h));
     });
   }

@@ -40,7 +40,8 @@ export default {
     let publishedAt = 0;
     let draftText;
     let draftDigest = null;
-    let acceptedId;
+    let acceptedText;
+    let acceptedSources;
     let lastUser = null;
     let receipt = null;
     let turn = null;
@@ -97,8 +98,11 @@ export default {
       }
       const session = context.data.session;
       const user = scoped && sessionID && session.message.list(sessionID).findLast((m) => m.type === 'user');
-      if (user?.id !== acceptedId) {
-        acceptedId = user?.id;
+      // Native data can hydrate a user row's file list after its first render under the same ID.
+      const sourceKey = user?.files?.length ? JSON.stringify(user.files.map(file => file?.source?.uri ?? null)) : '';
+      if (user?.id !== lastUser?.id || user?.text !== acceptedText || sourceKey !== acceptedSources) {
+        acceptedText = user?.text;
+        acceptedSources = sourceKey;
         lastUser = typeof user?.text === 'string' ? { id: user.id, digest: messageDigest(user) } : null;
       }
       const waiting = scoped && sessionID && (session.form.list(sessionID)?.length || session.permission.list(sessionID)?.length);
