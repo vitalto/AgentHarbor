@@ -1,0 +1,318 @@
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+import Database from 'better-sqlite3';
+
+import { runWindowsPowerShell, type OpenCodeProfile } from '@/modules/tmux/index.js';
+import { findApplicationRoot, readObjectRecord } from '@/shared/index.js';
+
+type SessionRow = {
+  id: string;
+  project_id: string;
+  workspace_id: string | null;
+  parent_id: string | null;
+  fork_session_id: string | null;
+  fork_boundary: string | null;
+  directory: string;
+  path: string | null;
+  title: string | null;
+  version: string;
+  agent: string | null;
+  model: string | null;
+  time_created: number;
+  time_updated: number;
+  time_archived: number | null;
+  time_busy: number | null;
+  time_idle: number | null;
+  idle_outcome: string | null;
+  changed_at: number;
+  cost: number;
+  tokens_input: number;
+  tokens_output: number;
+  tokens_reasoning: number;
+  tokens_cache_read: number;
+  tokens_cache_write: number;
+  project_worktree: string | null;
+  project_name: string | null;
+  project_vcs: string | null;
+};
+
+type MessageRow = {
+  id: string;
+  session_id: string;
+  seq: number;
+  type: string;
+  time_created: number;
+  time_updated: number;
+  changed_at: number;
+  data: string;
+  part_ordinal: number | null;
+  part_type: string | null;
+  part_call_id: string | null;
+  part_time_created: number | null;
+  part_time_updated: number | null;
+  part_data: string | null;
+};
+
+type Profile = Pick<OpenCodeProfile, 'windowsInterop' | 'toLocalPath'> & { paths: { database: string } };
+type MessageCursor = { seq: number; id: string };
+type ReadResult<T> = { ok: true; value: T } | { ok: false; reason: 'missing' | 'unsupported' | 'unavailable' };
+type Parameters = (string | number | null)[];
+type NativeQuery<T> = { rows: T[] } | { code: string | number; message?: string };
+
+const BUSY_TIMEOUT_MS = 200;
+const READ_ATTEMPTS = 2;
+const WINDOWS_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
+const sessionColumns = `
+  s.id, s.project_id, s.workspace_id, s.parent_id, s.fork_session_id, s.fork_boundary,
+  s.directory, s.path, s.title, s.version, s.agent, s.model, s.time_created, s.time_updated,
+  s.time_archived, s.time_busy, s.time_idle, s.idle_outcome, s.cost,
+  s.tokens_input, s.tokens_output, s.tokens_reasoning, s.tokens_cache_read, s.tokens_cache_write,
+  p.worktree AS project_worktree, p.name AS project_name, p.vcs AS project_vcs,
+  MAX(s.time_updated,
+    COALESCE((SELECT MAX(m.time_updated) FROM session_message m WHERE m.session_id = s.id), 0),
+    COALESCE((SELECT MAX(part.time_updated) FROM session_part part WHERE part.session_id = s.id), 0)
+  ) AS changed_at
+`;
+
+const messageChangeTime = `MAX(m.time_updated, COALESCE((
+  SELECT MAX(part.time_updated) FROM session_part part WHERE part.session_id = m.session_id AND part.message_id = m.id
+), 0))`;
+
+function pageSize(limit: number | undefined): number {
+  return limit === undefined || !Number.isFinite(limit) ? 50 : Math.max(1, Math.min(250, Math.floor(limit)));
+}
+
+function parseData(value: string | null): Record<string, unknown> | null {
+  if (!value) return null;
+  try {
+    return readObjectRecord(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
+function mapSession(row: SessionRow, toLocalPath: Profile['toLocalPath']) {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    parentId: row.parent_id,
+    forkSessionId: row.fork_session_id,
+    forkBoundary: row.fork_boundary,
+    directory: row.directory,
+    localDirectory: toLocalPath(row.directory),
+    path: row.path,
+    title: row.title,
+    version: row.version,
+    agent: row.agent,
+    model: parseData(row.model),
+    timeCreated: row.time_created,
+    timeUpdated: row.time_updated,
+    timeArchived: row.time_archived,
+    timeBusy: row.time_busy,
+    timeIdle: row.time_idle,
+    idleOutcome: row.idle_outcome,
+    changedAt: row.changed_at,
+    cost: row.cost,
+    tokens: {
+      input: row.tokens_input,
+      output: row.tokens_output,
+      reasoning: row.tokens_reasoning,
+      cacheRead: row.tokens_cache_read,
+      cacheWrite: row.tokens_cache_write,
+    },
+    project: {
+      id: row.project_id,
+      name: row.project_name,
+      vcs: row.project_vcs,
+      worktree: row.project_worktree,
+      localWorktree: row.project_worktree === null ? null : toLocalPath(row.project_worktree),
+    },
+  };
+}
+
+function collectMessages(rows: MessageRow[]) {
+  const messages = new Map<string, {
+    id: string;
+    sessionId: string;
+    seq: number;
+    type: string;
+    timeCreated: number;
+    timeUpdated: number;
+    changedAt: number;
+    data: Record<string, unknown> | null;
+    parts: {
+      messageId: string;
+      sessionId: string;
+      ordinal: number;
+      type: string;
+      callId: string | null;
+      timeCreated: number;
+      timeUpdated: number;
+      data: Record<string, unknown> | null;
+    }[];
+  }>();
+  for (const row of rows) {
+    let message = messages.get(row.id);
+    if (!message) {
+      message = {
+        id: row.id,
+        sessionId: row.session_id,
+        seq: row.seq,
+        type: row.type,
+        timeCreated: row.time_created,
+        timeUpdated: row.time_updated,
+        changedAt: row.changed_at,
+        data: parseData(row.data),
+        parts: [],
+      };
+      messages.set(row.id, message);
+    }
+    if (row.part_ordinal !== null && row.part_type !== null
+      && row.part_time_created !== null && row.part_time_updated !== null) {
+      message.parts.push({
+        messageId: row.id,
+        sessionId: row.session_id,
+        ordinal: row.part_ordinal,
+        type: row.part_type,
+        callId: row.part_call_id,
+        timeCreated: row.part_time_created,
+        timeUpdated: row.part_time_updated,
+        data: parseData(row.part_data),
+      });
+    }
+  }
+  return [...messages.values()];
+}
+
+async function readLocal<T>(database: string, sql: string, params: Parameters): Promise<NativeQuery<T>> {
+  try {
+    if (!(await stat(database)).isFile()) return { code: 'ENOENT' };
+    const db = new Database(database, { readonly: true, fileMustExist: true, timeout: BUSY_TIMEOUT_MS });
+    try {
+      return { rows: db.prepare<Parameters, T>(sql).all(...params) };
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    return { code: failure.code ?? 'UNKNOWN', message: failure.message };
+  }
+}
+
+async function readWindows<T>(database: string, sql: string, params: Parameters): Promise<NativeQuery<T>> {
+  try {
+    const appRoot = findApplicationRoot(fileURLToPath(new URL('.', import.meta.url)));
+    const script = await readFile(path.join(appRoot, 'bin', 'agentharbor-opencode-sqlite.ps1'), 'utf8');
+    const output = await runWindowsPowerShell(script, 15_000, {
+      input: JSON.stringify({ database, sql, params, timeout: BUSY_TIMEOUT_MS }),
+      maxBuffer: WINDOWS_OUTPUT_LIMIT,
+    });
+    return JSON.parse(output) as NativeQuery<T>;
+  } catch {
+    return { code: 'UNKNOWN' };
+  }
+}
+
+function isBusy(code: string | number): boolean {
+  return code === 5 || code === 6 || /^(SQLITE_BUSY|SQLITE_LOCKED)(?:$|_)/.test(String(code));
+}
+
+function failureReason(code: string | number, message?: string): 'missing' | 'unsupported' | 'unavailable' {
+  if (code === 'ENOENT' || code === 1001) return 'missing';
+  if (code === 26 || code === 'SQLITE_NOTADB'
+    || ((code === 1 || code === 'SQLITE_ERROR') && /no such (?:column|table)/i.test(message ?? ''))) {
+    return 'unsupported';
+  }
+  return 'unavailable';
+}
+
+/** The OpenCode providers read persisted v2 history from the same profile the TUI runs. */
+export function createOpenCodeSessionStore(profile: Profile) {
+  async function query<T>(sql: string, params: Parameters): Promise<ReadResult<T[]>> {
+    const database = profile.paths.database;
+    if (database === ':memory:') return { ok: false, reason: 'unsupported' };
+    const read = profile.windowsInterop ? readWindows<T> : readLocal<T>;
+    for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt++) {
+      const result = await read(database, sql, params);
+      if ('rows' in result) return { ok: true, value: result.rows };
+      if (!isBusy(result.code) || attempt === READ_ATTEMPTS) {
+        return { ok: false, reason: failureReason(result.code, result.message) };
+      }
+      await delay(30);
+    }
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  return {
+    async readSession(id: string) {
+      const result = await query<SessionRow>(`
+        SELECT ${sessionColumns} FROM session_v2 s LEFT JOIN project p ON p.id = s.project_id
+        WHERE s.id = ?
+      `, [id]);
+      if (!result.ok) return result;
+      const [row] = result.value;
+      return { ok: true, value: row ? mapSession(row, profile.toLocalPath) : null } as const;
+    },
+
+    async listSessions(options: { afterId?: string; changedSince?: number; limit?: number } = {}) {
+      const limit = pageSize(options.limit);
+      const after = options.afterId ?? '';
+      const since = options.changedSince;
+      // ID pagination stays stable while content is updated. Each UNION arm ties a
+      // persisted timestamp to the owning session, including edits to older parts.
+      const recent = since === undefined ? '' : `
+        WITH recent(id) AS (
+          SELECT id FROM session_v2 WHERE id > ? AND time_updated >= ?
+          UNION SELECT session_id FROM session_message WHERE session_id > ? AND time_updated >= ?
+          UNION SELECT session_id FROM session_part WHERE session_id > ? AND time_updated >= ?
+        )`;
+      const result = await query<SessionRow>(`
+        ${recent}
+        SELECT ${sessionColumns}
+        FROM session_v2 s LEFT JOIN project p ON p.id = s.project_id
+        ${since === undefined ? 'WHERE s.id > ?' : 'INNER JOIN recent ON recent.id = s.id'}
+        ORDER BY s.id LIMIT ?
+      `, since === undefined ? [after, limit + 1] : [after, since, after, since, after, since, limit + 1]);
+      if (!result.ok) return result;
+      const sessions = result.value.slice(0, limit).map((row) => mapSession(row, profile.toLocalPath));
+      const nextAfterId = result.value.length > limit ? sessions[limit - 1].id : null;
+      return { ok: true, value: { sessions, nextAfterId } } as const;
+    },
+
+    async readMessages(sessionId: string, options: { after?: MessageCursor; changedSince?: number; limit?: number } = {}) {
+      const limit = pageSize(options.limit);
+      const { after, changedSince } = options;
+      const params: Parameters = [sessionId];
+      if (after) params.push(after.seq, after.id);
+      if (changedSince !== undefined) params.push(changedSince);
+      params.push(limit + 1);
+      // Paginate whole messages before joining parts. One SQLite statement sees one
+      // snapshot even if the native CLI writes between paginated reads.
+      const result = await query<MessageRow>(`
+        WITH page AS (
+          SELECT m.id, m.session_id, m.seq, m.type, m.time_created, m.time_updated, m.data,
+            ${messageChangeTime} AS changed_at
+          FROM session_message m
+          WHERE m.session_id = ?
+            ${after ? 'AND (m.seq, m.id) > (?, ?)' : ''}
+            ${changedSince === undefined ? '' : `AND ${messageChangeTime} >= ?`}
+          ORDER BY m.seq, m.id LIMIT ?
+        )
+        SELECT page.*, part.ordinal AS part_ordinal, part.type AS part_type, part.call_id AS part_call_id,
+          part.time_created AS part_time_created, part.time_updated AS part_time_updated, part.data AS part_data
+        FROM page LEFT JOIN session_part part ON part.session_id = page.session_id AND part.message_id = page.id
+        ORDER BY page.seq, page.id, part.ordinal
+      `, params);
+      if (!result.ok) return result;
+      const page = collectMessages(result.value);
+      const messages = page.slice(0, limit);
+      const last = messages[limit - 1];
+      const nextAfter = page.length > limit ? { seq: last.seq, id: last.id } : null;
+      return { ok: true, value: { messages, nextAfter } } as const;
+    },
+  };
+}

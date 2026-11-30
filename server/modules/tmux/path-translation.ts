@@ -8,7 +8,7 @@ const MOUNTED_DRIVE_PATH = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/;
  * Maps a path reported by Claude (cwd, transcript_path, hook payloads) to one
  * this server can open. Identity unless Claude is the Windows binary.
  */
-export function toLocalPath(claudePath: string, config: AgentConfig = getAgentConfig()): string {
+export function toLocalPath(claudePath: string, config: Pick<AgentConfig, 'windowsClaude'> = getAgentConfig()): string {
   if (!config.windowsClaude || !claudePath) {
     return claudePath;
   }
@@ -28,7 +28,7 @@ export function toLocalPath(claudePath: string, config: AgentConfig = getAgentCo
 }
 
 /** Inverse of toLocalPath: a path this server holds, expressed the way Claude expects it. */
-export function toClaudePath(localPath: string, config: AgentConfig = getAgentConfig()): string {
+export function toClaudePath(localPath: string, config: Pick<AgentConfig, 'windowsClaude' | 'wslDistro'> = getAgentConfig()): string {
   if (!config.windowsClaude || !localPath || WINDOWS_DRIVE_PATH.test(localPath)) {
     return localPath;
   }

@@ -34,6 +34,9 @@ export { createCodexTerminalMonitor } from '@/modules/tmux/codex-terminal-monito
 export { readCodexScreen, typeCodexInput } from '@/modules/tmux/codex-tui.js';
 export { readCodexTurnHook } from '@/modules/tmux/codex-turn-hook.js';
 export { getCodexCliConfig, sendCodexEscape } from '@/modules/tmux/codex-cli.js';
+export { resolveOpenCodeProfile } from '@/modules/tmux/opencode-cli.js';
+export type { OpenCodeProfile } from '@/modules/tmux/opencode-cli.js';
+export { runWindowsPowerShell } from '@/modules/tmux/windows-powershell.js';
 export { applyCodexSelection, closeCodexWindow, ensureCodexWindow, listCodexLiveThreads, sendCodexRuntimePrompt, waitForCodexComposer } from '@/modules/tmux/codex-windows.service.js';
 export type { AgentPane } from '@/modules/tmux/tmux.service.js';
 export { getPermissionMode, setPermissionMode } from '@/modules/tmux/permission-mode.js';
