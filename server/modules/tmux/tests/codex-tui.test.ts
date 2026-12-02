@@ -81,7 +81,7 @@ test('Codex pastes preserve punctuation across Windows console input and native 
   const decoded = windowsInput.replaceAll(end, '').replace(/\x1b\[(\d+);(\d+);(\d+);1;(\d+);1_\x1b\[\1;\2;\3;0;\4;1_/g,
     (_, virtualKey: string, _scan: string, code: string) => virtualKey === '13' ? '\n' : String.fromCharCode(Number(code)));
   assert.equal(decoded, ' ' + text);
-  assert.deepEqual(nativePaste, ['%2', text]);
+  assert.deepEqual(nativePaste, ['%2', text, undefined]);
 });
 
 test('an automatic prompt does not submit text typed by the user during its paste', async (t) => {
@@ -91,7 +91,7 @@ test('an automatic prompt does not submit text typed by the user during its past
   }));
   t.mock.method(tmuxService, 'pasteText', async (_pane: string, text: string) => { draft = text + 'my draft'; });
   const enter = t.mock.method(tmuxService, 'sendKeys', async () => { draft = ''; });
-  await assert.rejects(typeCodexInput('%1', 'Continue.', [], base.title, undefined, () => true));
+  await assert.rejects(typeCodexInput('%1', 'Continue.', [], base.title, { acceptIdleScreen: () => true }));
   assert.equal(enter.mock.callCount(), 0);
   assert.match(draft, /my draft$/);
 });
@@ -234,6 +234,49 @@ test('pasted or wrapped menu instructions stay in the editable Codex draft', () 
     assert.equal(draft.empty, false);
     assert.equal(draft.dialog, null);
   }
+});
+
+test('a wrapped command approval above the persistent status and shortcuts receives no composer keys', async (t) => {
+  const capture = { ...base, cursorX: 18, cursorY: 4, lines: [
+    '›', '', '    Would you like to run the following command?', '',
+    '    $ git status', '', '  › 1. Yes, proceed (y)',
+    '    2. No, and tell Codex what to do differently (esc)', '',
+    '    Press enter to confirm or esc', '    to cancel', '', '  GPT-6.2-Sol max', '  esc latest',
+  ] };
+  const approval = parseCodexScreen(capture);
+  assert.equal(approval.activity, 'waiting');
+  assert.equal(approval.composer, false);
+  assert.equal(approval.dialog?.unreadable, true);
+  t.mock.method(tmuxService, 'inspectPane', async () => capture);
+  const press = t.mock.method(tmuxService, 'sendKeys', async () => {});
+  const paste = t.mock.method(tmuxService, 'pasteText', async () => {});
+  await assert.rejects(typeCodexInput('%1', 'A different message', [], base.title, { discardDraft: true }), /dialog/);
+  assert.equal(press.mock.callCount(), 0);
+  assert.equal(paste.mock.callCount(), 0);
+});
+
+test('an approval quoted in a paste does not abort submission when the cursor briefly disappears', async (t) => {
+  const text = 'Would you like to run the following command?\n  Press enter to confirm or esc to cancel';
+  let draft = '';
+  let draftReads = 0;
+  let entered = false;
+  let readsAfterEnter = 0;
+  t.mock.method(tmuxService, 'inspectPane', async () => {
+    if (entered && ++readsAfterEnter === 2) draft = '';
+    if (!draft) return { ...base, lines: ['', coloredPlaceholder] };
+    const [first, second] = draft.split('\n');
+    return { ...base, cursorVisible: !entered && ++draftReads !== 2, cursorY: 2, cursorX: 2 + second.length,
+      lines: ['', '› ' + first, '  ' + second, '', '  GPT-6.2-Sol max · D:\\Develop\\AutoDesk'] };
+  });
+  t.mock.method(tmuxService, 'pasteText', async (_pane: string, value: string) => { draft = value; });
+  const submit = t.mock.method(tmuxService, 'sendKeys', async (_pane: string, keys: string[]) => {
+    assert.deepEqual(keys, ['End', 'Enter']);
+    assert.equal(draft, text);
+    entered = true;
+  });
+  assert.equal(await typeCodexInput('%1', text, [], base.title), true);
+  assert.equal(submit.mock.callCount(), 1);
+  assert.equal(readsAfterEnter, 2);
 });
 
 test('the Codex queue exposes unanswered questions without resetting the working clock or counting a pasted copy', () => {

@@ -186,14 +186,14 @@ export async function inspectCodexWindow(appId: string, pane: AgentPane) {
   return { screen, providerSessionId: await bindScreen(appId, screen.title) };
 }
 
-/** Waits for the real Codex composer and binds its native UUID before the chat types anything. */
+/** Waits for the chat composer and binds its native UUID before the input driver can replace a draft. */
 export async function waitForCodexComposer(appId: string, pane: AgentPane, signal: AbortSignal, legacyThreadId: string | null) {
   if (legacyThreadId) await tmuxService.restoreShrunkWindow(pane.windowId);
   let deadline = Date.now() + 15_000;
   do {
     signal.throwIfAborted();
     const { screen, providerSessionId } = await inspectCodexWindow(appId, pane);
-    if (screen.empty && providerSessionId) return { screen, providerSessionId };
+    if (screen.composer && providerSessionId) return { screen, providerSessionId, canReplaceDraft: true };
     if (screen.empty && legacyThreadId && !titleIdPrefix(screen.title)) {
       if (screen.activity === 'working') throw new AgentWindowError('Wait for this Codex turn to finish before sending from chat.');
       const status = await readCodexStatusThread(pane.paneId, screen.title, signal);
@@ -203,10 +203,10 @@ export async function waitForCodexComposer(appId: string, pane: AgentPane, signa
       if (status.threadId !== sessionsDb.getSessionById(appId)?.provider_session_id) {
         throw new AgentWindowError('The terminal switched to a different Codex session. Open that conversation to continue.');
       }
-      return { screen: status.screen, providerSessionId: status.threadId };
+      return { screen: status.screen, providerSessionId: status.threadId, canReplaceDraft: false };
     }
     if (screen.activity === 'waiting') deadline = Date.now() + 15_000;
-    if (screen.composer && !screen.empty) throw new AgentWindowError('Finish the draft in the Codex terminal before sending.');
+    if (screen.composer && !screen.empty) throw new AgentWindowError('Close and reopen this older Codex terminal to replace its draft from chat.');
     await delay(150);
   } while (Date.now() < deadline);
   throw new AgentWindowError('Open Terminal to finish Codex setup or answer the dialog. For an older AgentHarbor window, close it and reopen this session.');
@@ -214,7 +214,7 @@ export async function waitForCodexComposer(appId: string, pane: AgentPane, signa
 
 /** Applies a changed web picker selection through the CLI's session-local /model command. */
 export async function applyCodexSelection(pane: AgentPane, title: string, model: string, effort: string,
-  resolveDefaults: () => Promise<{ model?: string; effort?: string }>) {
+  resolveDefaults: () => Promise<{ model?: string; effort?: string }>, options: { signal: AbortSignal; discardDraft: boolean }) {
   const selection = JSON.stringify([model, effort]);
   const previous = await tmuxService.readWindowOption(pane.windowId, selectionOption);
   if (previous === selection) return;
@@ -228,9 +228,10 @@ export async function applyCodexSelection(pane: AgentPane, title: string, model:
   if (!target || !/^[\w./:-]+$/.test(target) || (level && !/^[\w-]+$/.test(level))) {
     throw new AgentWindowError('Codex could not resolve the selected model or reasoning effort.');
   }
-  await typeCodexInput(pane.paneId, `/model ${target}${level ? ' --reasoning=' + level : ''}`, [], title);
+  await typeCodexInput(pane.paneId, `/model ${target}${level ? ' --reasoning=' + level : ''}`, [], title, options);
   const deadline = Date.now() + 3000;
   do {
+    options.signal.throwIfAborted();
     const screen = await readCodexScreen(pane.paneId);
     if (screen.empty && screen.title === title) {
       const feedback = screen.lines.filter((line) => /^[■•] /.test(line)).at(-1);
@@ -266,7 +267,7 @@ export async function sendCodexRuntimePrompt(providerSessionId: string, pane: Ag
     threadId = status.threadId;
   }
   if (threadId !== providerSessionId) return false;
-  return typeCodexInput(pane.paneId, text, [], screen.title, undefined, acceptIdleScreen);
+  return typeCodexInput(pane.paneId, text, [], screen.title, { acceptIdleScreen });
 }
 
 type LiveThread = { providerSessionId: string; updatedAt?: number; activity: 'idle' | 'waiting' | 'working' | 'unknown'; backgroundTerminalCount?: number; pendingQuestionCount?: number; statusText?: string; turnStartedAt?: number; pane: AgentPane | null };

@@ -14,7 +14,7 @@ import {
 } from '@/shared/index.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
 
-type Destination = { paneId: string; title: string };
+type Destination = { paneId: string; title: string; canReplaceDraft: boolean };
 type Turn = { ready: Promise<Destination | null>; input: Promise<unknown>; startup: AbortController; submitted: boolean; interrupted: boolean };
 const turns = new Map<string, Turn>();
 const TURN_START_SILENCE_MS = 20_000;
@@ -40,7 +40,8 @@ async function typeMessage(destination: Destination, command: string, options: A
     ...file, path: await stageAttachmentForClaude(file.path, config),
   })));
   const [files, images] = await Promise.all([stage(options.files), stage(options.images)]);
-  await typeCodexInput(destination.paneId, appendFilesInputTag(command, files), images.map((file) => file.path), destination.title, signal);
+  await typeCodexInput(destination.paneId, appendFilesInputTag(command, files), images.map((file) => file.path),
+    destination.title, { signal, discardDraft: destination.canReplaceDraft });
 }
 
 function withTurnInput(sessionId: string, action: (destination: Destination, turn: Turn) => Promise<boolean>) {
@@ -93,9 +94,9 @@ export async function runCodexTmuxTurn(command: string, options: AnyRecord, writ
   turns.set(appId, turn);
   try {
     const { pane, providerSessionId: previousId, legacyThreadId } = await ensureCodexWindow(appId);
-    const { screen, providerSessionId } = await waitForCodexComposer(appId, pane, turn.startup.signal, legacyThreadId);
+    const { screen, providerSessionId, canReplaceDraft } = await waitForCodexComposer(appId, pane, turn.startup.signal, legacyThreadId);
     writer.setSessionId?.(providerSessionId);
-    const destination = { paneId: pane.paneId, title: screen.title };
+    const destination = { paneId: pane.paneId, title: screen.title, canReplaceDraft };
     const session = sessionsDb.getSessionById(appId);
     if (screen.activity !== 'working') {
       const model = await context.resolveResumeModel(appId, options.model) || 'default';
@@ -104,7 +105,7 @@ export async function runCodexTmuxTurn(command: string, options: AnyRecord, writ
         if (model === 'default') return defaults;
         const catalog = await context.getProviderModels();
         return { effort: catalog.OPTIONS.find((entry) => entry.value === model)?.effort?.default };
-      });
+      }, { signal: turn.startup.signal, discardDraft: canReplaceDraft });
     }
 
     const rollout = await resolveRollout(appId, providerSessionId, Boolean(previousId));

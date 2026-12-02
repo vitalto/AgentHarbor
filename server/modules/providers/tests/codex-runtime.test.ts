@@ -57,7 +57,7 @@ for (const scenario of ['new', 'resume', 'interrupt', 'interrupt Windows Codex v
     t.mock.method(tmuxService, 'listPanes', async () => [pane]);
     t.mock.method(tmuxService, 'readWindowOption', async (_id: string, name: string) =>
       name === '@agentharbor-codex-pane' ? pane.paneId : '["default","default"]');
-    let draft = scenario === 'draft' ? 'already typed' : '';
+    let draft = scenario === 'draft' ? 'already typed\nwith another line' : '';
     let captionPastedAt = -Infinity;
     let working = false;
     let waitingForCompletion = false;
@@ -125,8 +125,13 @@ for (const scenario of ['new', 'resume', 'interrupt', 'interrupt Windows Codex v
     t.mock.method(tmuxService, 'sendKeys', async (id: string, input: string[]) => {
       assert.equal(id, pane.paneId);
       const action = input.at(-1)!;
-      assert.deepEqual(input, action === 'Enter' ? ['End', 'Enter'] : ['Escape']);
+      assert.deepEqual(input, action === 'Enter' ? ['End', 'Enter'] : [action]);
       keys.push(action);
+      if (action === 'C-c') {
+        assert.ok(draft);
+        draft = '';
+        return;
+      }
       if (action === 'Escape') {
         if (!windowsInterop) working = false;
         return;
@@ -203,7 +208,7 @@ for (const scenario of ['new', 'resume', 'interrupt', 'interrupt Windows Codex v
       assert.doesNotMatch(String(diagnostic), /private|notes\.txt|line one/);
       return;
     }
-    if (scenario === 'switched' || scenario === 'draft') {
+    if (scenario === 'switched') {
       assert.deepEqual(pasted, []);
       assert.equal(messages.at(-1)?.success, false);
       return;
@@ -218,7 +223,8 @@ for (const scenario of ['new', 'resume', 'interrupt', 'interrupt Windows Codex v
       assert.deepEqual(keys, ['Enter', 'Escape']);
       assert.equal(working, false, 'the terminal turn should stop after Escape');
     } else {
-      assert.deepEqual(keys, scenario === 'resume' ? ['Enter', 'Enter'] : ['Enter']);
+      assert.deepEqual(keys, scenario === 'resume' ? ['Enter', 'Enter'] : scenario === 'draft' ? ['C-c', 'Enter'] : ['Enter']);
+      if (scenario === 'draft') assert.deepEqual(submittedDrafts, ['[Image #1]' + pasted[1]]);
       assert.deepEqual(messages.filter((msg) => msg.kind === 'text').map((msg) => msg.content), ['new reply']);
       assert.equal(messages.at(-1)?.success, true);
     }
