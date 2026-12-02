@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 import { getAgentConfig } from '@/modules/tmux/agent-config.js';
+import { quoteForShell } from '@/modules/tmux/agent-launch.js';
 
 export type AgentPane = {
   windowId: string;
@@ -88,6 +89,18 @@ export function createTmuxService(options: { socketName?: string; session?: stri
         child.stdin?.end(stdin);
       }
     });
+
+  const runPaneInput = async (paneId: string, args: string[], expectedTitle?: string) => {
+    if (expectedTitle === undefined) {
+      await run(args);
+      return;
+    }
+    // Managed Codex titles are UUIDs, sometimes truncated with an ellipsis.
+    if (!/^[\w.…-]+$/u.test(expectedTitle)) throw new TmuxError('Invalid terminal title for guarded input.');
+    const changed = await run(['if-shell', '-F', '-t', paneId, `#{==:#{pane_title},${expectedTitle}}`,
+      args.map(quoteForShell).join(' '), 'display-message -p changed']);
+    if (changed.trim() === 'changed') throw new TmuxError('The terminal switched sessions before accepting input.');
+  };
 
   /** How many attached clients (any session of the group, e.g. a phone on main or another browser) show this window. */
   const countViewers = async (windowId: string, strict = false): Promise<number> => {
@@ -202,15 +215,20 @@ export function createTmuxService(options: { socketName?: string; session?: stri
     },
 
     /** One bracketed paste, so multi-line text reaches the TUI as a single prompt. */
-    async pasteText(paneId: string, text: string): Promise<void> {
+    async pasteText(paneId: string, text: string, expectedTitle?: string): Promise<void> {
       const bufferName = `ah-${randomUUID()}`;
       await run(['load-buffer', '-b', bufferName, '-'], text);
-      await run(['paste-buffer', '-p', '-d', '-b', bufferName, '-t', paneId]);
+      try {
+        await runPaneInput(paneId, ['paste-buffer', '-p', '-d', '-b', bufferName, '-t', paneId], expectedTitle);
+      } catch (error) {
+        await run(['delete-buffer', '-b', bufferName]).catch(() => undefined);
+        throw error;
+      }
     },
 
-    async sendKeys(paneId: string, keys: string[], literal = false): Promise<void> {
+    async sendKeys(paneId: string, keys: string[], literal = false, expectedTitle?: string): Promise<void> {
       if (keys.length > 0) {
-        await run(['send-keys', '-t', paneId, ...(literal ? ['-l', '--'] : []), ...keys]);
+        await runPaneInput(paneId, ['send-keys', '-t', paneId, ...(literal ? ['-l', '--'] : []), ...keys], expectedTitle);
       }
     },
 

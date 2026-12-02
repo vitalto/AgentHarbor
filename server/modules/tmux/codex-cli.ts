@@ -49,9 +49,10 @@ function windowsComposerInput(text: string, imagePath: boolean): string {
 }
 
 /** Used by the Codex TUI input driver for message text and attachment paths. */
-export async function pasteCodexText(paneId: string, text: string, options: { windowsInterop?: boolean; imagePath?: boolean } = {}) {
+export async function pasteCodexText(paneId: string, text: string,
+  options: { windowsInterop?: boolean; imagePath?: boolean; expectedTitle?: string } = {}) {
   const windowsInterop = options.windowsInterop ?? getCodexCliConfig().pathConfig.windowsClaude;
-  await tmuxService.pasteText(paneId, windowsInterop ? windowsComposerInput(text, Boolean(options.imagePath)) : text);
+  await tmuxService.pasteText(paneId, windowsInterop ? windowsComposerInput(text, Boolean(options.imagePath)) : text, options.expectedTitle);
 }
 
 /** The Codex runtime interrupts turns with this key. Windows Codex launched through WSL needs a console key event for Escape. */
@@ -60,4 +61,12 @@ export function sendCodexEscape(paneId: string): Promise<void> {
     return tmuxService.pasteText(paneId, windowsKey(27, 1, 27));
   }
   return tmuxService.sendKeys(paneId, ['Escape']);
+}
+
+/** Used by the Codex input driver after it finds a nonempty composer on the intended thread. */
+export function discardCodexDraft(paneId: string, expectedTitle: string): Promise<void> {
+  if (getCodexCliConfig().pathConfig.windowsClaude) {
+    return tmuxService.pasteText(paneId, windowsKey(67, 46, 3, 8), expectedTitle);
+  }
+  return tmuxService.sendKeys(paneId, ['C-c'], false, expectedTitle);
 }

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { AgentWindowError } from '@/modules/tmux/agent-windows.service.js';
 import { readCodexBackgroundTerminalCount } from '@/modules/tmux/codex-background-terminals.js';
-import { pasteCodexText } from '@/modules/tmux/codex-cli.js';
+import { discardCodexDraft, pasteCodexText } from '@/modules/tmux/codex-cli.js';
 import { tmuxService } from '@/modules/tmux/tmux.service.js';
 import { unreadablePrompt, type TuiPrompt } from '@/modules/tmux/tui-prompt.js';
 
@@ -96,9 +96,13 @@ export function parseCodexScreen(capture: PaneCapture) {
   while (prompt >= 0 && !composerPrompt.test(lines[prompt] ?? '')) prompt--;
   // A pasted terminal transcript can contain the exact menu hints inside the editable draft.
   const footerRows = capture.cursorVisible && prompt >= 0 ? lines.slice(capture.cursorY + 1) : lines;
-  const bottom = footerRows.filter((line) => line.trim()).slice(-2).join(' ');
+  const footer = footerRows.filter((line) => line.trim()).slice(-5);
+  const bottom = footer.slice(-2).join(' ');
   const questionDrawer = readQuestionDrawer(lines, bottom);
-  const menu = Boolean(questionDrawer) || /(?:enter|return) (?:to )?(?:select|confirm|continue|submit)|esc (?:to )?(?:cancel|go back|skip|dismiss)/i.test(bottom);
+  // The command approval can draw two status rows below the confirmation hint.
+  const approval = /^ +Press\s+enter\s+to\s+confirm\s+or\s+esc\s+to\s+cancel$/im.test(footer.join('\n'));
+  const menu = Boolean(questionDrawer) || approval
+    || /(?:enter|return) (?:to )?(?:select|confirm|continue|submit)|esc (?:to )?(?:cancel|go back|skip|dismiss)/i.test(bottom);
   const composer = capture.cursorVisible && prompt >= 0 && !menu;
   const placeholder = composer && /^(?:\x1b\[[\d;:]*m)*[›»](?:\x1b\[[\d;:]*m)*\s+\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m/u.test(capture.lines[prompt]);
   const empty = composer && capture.cursorX === 2 && capture.cursorY === prompt
@@ -148,7 +152,7 @@ function threadInStatus(lines: string[]) {
 
 /** Older AgentHarbor panes have no thread in their title. Ask their live TUI before delivering a chat message. */
 export async function readCodexStatusThread(paneId: string, title: string, signal: AbortSignal, idleOnly = false) {
-  if (!await typeCodexInput(paneId, '/status', [], title, signal, idleOnly ? () => true : undefined)) {
+  if (!await typeCodexInput(paneId, '/status', [], title, { signal, acceptIdleScreen: idleOnly ? () => true : undefined })) {
     throw new AgentWindowError('The Codex terminal is busy.');
   }
   const deadline = Date.now() + 3000;
@@ -169,6 +173,7 @@ export async function readCodexStatusThread(paneId: string, title: string, signa
 
 type Screen = ReturnType<typeof parseCodexScreen>;
 type AcceptIdleScreen = (screen: Screen) => boolean | Promise<boolean>;
+type InputOptions = { signal?: AbortSignal; acceptIdleScreen?: AcceptIdleScreen; discardDraft?: boolean };
 
 async function waitForScreen(paneId: string, accepts: (screen: Screen) => boolean, error: string, signal?: AbortSignal, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
@@ -189,10 +194,10 @@ export function isWritingCodexInput(paneId: string): boolean {
 }
 
 /** Serializes writes from chat and runtime services. An automatic prompt yields to an existing writer. */
-export async function typeCodexInput(paneId: string, text: string, imagePaths: string[], expectedTitle: string, signal?: AbortSignal, acceptIdleScreen?: AcceptIdleScreen) {
+export async function typeCodexInput(paneId: string, text: string, imagePaths: string[], expectedTitle: string, options: InputOptions = {}) {
   const previous = pendingInput.get(paneId);
-  if (previous && acceptIdleScreen) return false;
-  const write = () => submitCodexInput(paneId, text, imagePaths, expectedTitle, signal, acceptIdleScreen);
+  if (previous && options.acceptIdleScreen) return false;
+  const write = () => submitCodexInput(paneId, text, imagePaths, expectedTitle, options);
   const pending = previous ? previous.then(write, write) : write();
   pendingInput.set(paneId, pending);
   try {
@@ -203,7 +208,7 @@ export async function typeCodexInput(paneId: string, text: string, imagePaths: s
 }
 
 async function submitCodexInput(paneId: string, text: string, imagePaths: string[], expectedTitle: string,
-  signal: AbortSignal | undefined, acceptIdleScreen?: AcceptIdleScreen) {
+  { signal, acceptIdleScreen, discardDraft }: InputOptions) {
   let first = await readCodexScreen(paneId);
   if (!acceptIdleScreen && first.title === expectedTitle && !first.composer && !first.dialog) {
     first = await waitForScreen(paneId, screen => screen.title !== expectedTitle || screen.composer || Boolean(screen.dialog),
@@ -215,23 +220,34 @@ async function submitCodexInput(paneId: string, text: string, imagePaths: string
     const latest = await readCodexScreen(paneId);
     if (latest.activity !== 'idle' || latest.title !== expectedTitle) return false;
   }
-  if (first.title !== expectedTitle || !first.empty) {
+  if (first.title !== expectedTitle || (!first.empty && (!discardDraft || !first.composer))) {
     throw new AgentWindowError('Open Terminal and finish the Codex dialog or draft before sending.');
   }
   if (!text.trim() && !imagePaths.length) throw new AgentWindowError('The Codex message is empty.');
+  const guardedTitle = discardDraft ? expectedTitle : undefined;
+  if (!first.empty) {
+    signal?.throwIfAborted();
+    await discardCodexDraft(paneId, expectedTitle);
+    first = await waitForScreen(paneId, (screen) => {
+      if (screen.title !== expectedTitle || screen.dialog) {
+        throw new AgentWindowError('The Codex terminal changed while clearing its draft.');
+      }
+      return screen.empty;
+    }, 'Codex did not clear the terminal draft.', signal);
+  }
   // ConPTY may buffer the entire paste before the first visible change to the draft.
   const pasteTimeoutMs = 3000 + Math.min(text.length * 2, 120_000);
   let lastInput = first.input;
   for (const imagePath of imagePaths) {
     signal?.throwIfAborted();
-    await pasteCodexText(paneId, imagePath, { imagePath: true });
+    await pasteCodexText(paneId, imagePath, { imagePath: true, expectedTitle: guardedTitle });
     const attached = await waitForScreen(paneId, (screen) => screen.title === expectedTitle && screen.input !== lastInput
       && /\[Image #\d+\]\s*$/i.test(screen.input), 'Codex could not attach this image. Review the draft in Terminal.', signal);
     lastInput = attached.input;
   }
   if (text.trim()) {
     signal?.throwIfAborted();
-    await pasteCodexText(paneId, text);
+    await pasteCodexText(paneId, text, { expectedTitle: guardedTitle });
     const pasted = await waitForScreen(paneId, (screen) => screen.title === expectedTitle && screen.composer && !screen.empty && screen.input !== lastInput,
       'Codex did not accept the paste. Review the draft in Terminal.', signal, pasteTimeoutMs);
     lastInput = pasted.input;
@@ -240,10 +256,10 @@ async function submitCodexInput(paneId: string, text: string, imagePaths: string
   // Automatic prompts contain one line of text, which the TUI can wrap across several rows.
   const expectedPrompt = acceptIdleScreen ? text.replace(/\s+/g, '') : null;
   await waitForScreen(paneId, (screen) => {
-    if (screen.title !== expectedTitle || screen.dialog) {
+    if (screen.title !== expectedTitle || (screen.dialog && screen.diagnostics.cursorVisible)) {
       throw new AgentWindowError('The Codex input changed before the message could be sent.');
     }
-    // ConPTY briefly hides the cursor while repainting a partially rendered paste.
+    // A hidden cursor during a ConPTY repaint can make a pasted menu quote look like a dialog.
     if (!screen.composer || screen.empty) {
       stableSince = performance.now();
       return false;
@@ -264,11 +280,11 @@ async function submitCodexInput(paneId: string, text: string, imagePaths: string
   signal?.throwIfAborted();
   // ConPTY can show a stable prefix while the rest of the paste is still queued.
   // End closes Codex's paste burst without editing the draft, before Enter reaches it.
-  await tmuxService.sendKeys(paneId, ['End', 'Enter']);
+  await tmuxService.sendKeys(paneId, ['End', 'Enter'], false, guardedTitle);
   // Windows can deliver long pastes character by character ahead of these keys.
   await waitForScreen(paneId, (screen) => {
     if (screen.title !== expectedTitle) throw new AgentWindowError('The terminal switched to a different Codex session.');
-    return screen.empty || screen.dialog !== null;
+    return screen.empty || (screen.dialog !== null && (screen.diagnostics.cursorVisible || !screen.dialog.unreadable));
   }, 'Codex did not submit the draft after Enter.', undefined, pasteTimeoutMs);
   return true;
 }
