@@ -9,6 +9,7 @@ import { getCodexCliConfig } from '@/modules/tmux/codex-cli.js';
 import { isArchivedCodexRollout, recoverSessionTranscript } from '@/shared/index.js';
 import { listLockedCodexThreads } from '@/modules/tmux/codex-thread-locks.js';
 import { prepareCodexTurnHooks } from '@/modules/tmux/codex-turn-hook.js';
+import { registerCodexPermissionHook } from '@/modules/tmux/codex-permission-hook.js';
 import { readCodexScreen, readCodexStatusThread, typeCodexInput } from '@/modules/tmux/codex-tui.js';
 import { toClaudePath, toLocalPath } from '@/modules/tmux/path-translation.js';
 import { tmuxService, type AgentPane } from '@/modules/tmux/tmux.service.js';
@@ -76,14 +77,24 @@ async function openWindow(appId: string) {
     throw new AgentWindowError('Close this session in the other Codex client before resuming it in tmux.');
   }
   const cwd = toLocalPath(row.project_path || process.cwd(), pathConfig);
-  const hooks = await prepareCodexTurnHooks(appId, cli);
+  const manual = env.AH_CODEX_MANUAL_APPROVAL === '1';
+  const timeoutSeconds = Number(env.AH_CODEX_PERMISSION_TIMEOUT_SECONDS ?? 60);
+  if (manual && (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600)) {
+    throw new AgentWindowError('AH_CODEX_PERMISSION_TIMEOUT_SECONDS must be an integer from 1 to 600.');
+  }
+  const timeout = timeoutSeconds * 1000;
+  const hooks = await prepareCodexTurnHooks(appId, cli, manual ? timeout : undefined);
+  if (manual && !hooks) throw new AgentWindowError('Could not prepare the Codex permission hook.');
   const args = [
     executable, '--no-daemon', '-C', toClaudePath(cwd, pathConfig),
     '-c', 'tui.terminal_title=["session-id"]',
     ...(hooks?.args ?? []),
   ];
   const sandbox = env.AH_CODEX_SANDBOX_MODE?.trim();
-  if (sandbox === 'danger-full-access') {
+  if (manual) {
+    args.push('--ask-for-approval', 'on-request', '-c', 'approvals_reviewer="user"',
+      '--sandbox', sandbox === 'read-only' ? 'read-only' : 'workspace-write');
+  } else if (sandbox === 'danger-full-access') {
     args.push('--dangerously-bypass-approvals-and-sandbox');
   } else {
     args.push('--ask-for-approval', 'on-request', '-c', 'approvals_reviewer="auto_review"');
@@ -92,16 +103,30 @@ async function openWindow(appId: string) {
   if (row.model && row.model !== 'default') args.push('--model', row.model);
   if (row.effort && row.effort !== 'default') args.push('-c', `model_reasoning_effort=${JSON.stringify(row.effort)}`);
   if (nativeId) args.push('resume', nativeId);
+  let permissionPane: { windowId: string; paneId: string } | undefined;
+  const permission = manual ? await registerCodexPermissionHook(appId, timeout, async (sessionId) => {
+    const owned = await findCodexWindow(appId);
+    if (!permissionPane || !owned || owned.pane.windowId !== permissionPane.windowId
+      || owned.pane.paneId !== permissionPane.paneId || owned.providerSessionId !== sessionId) return false;
+    return (await inspectCodexWindow(appId, owned.pane)).providerSessionId === sessionId;
+  }) : undefined;
+  const launchEnv = { TERM: 'xterm-256color', ...(env.CODEX_HOME && { CODEX_HOME: env.CODEX_HOME }),
+    ...(env.WSLENV && { WSLENV: env.WSLENV }), ...hooks?.env, ...permission?.env };
+  if (permission && pathConfig.windowsClaude) {
+    launchEnv.WSLENV = [launchEnv.WSLENV, ...permission.forward].filter(Boolean).join(':');
+  }
   const pane = await tmuxService.newWindow({
     cwd, name: `codex-${appId}`, command: `exec ${args.map(quoteForShell).join(' ')}`,
-    env: { TERM: 'xterm-256color', ...(env.CODEX_HOME && { CODEX_HOME: env.CODEX_HOME }), ...(env.WSLENV && { WSLENV: env.WSLENV }), ...hooks?.env },
-  });
+    env: launchEnv,
+  }).catch((error: unknown) => { permission?.revoke(); throw error; });
   try {
     await tmuxService.setWindowOption(pane.windowId, paneIdOption, pane.paneId);
     await tmuxService.setWindowOption(pane.windowId, selectionOption, JSON.stringify([row.model || 'default', row.effort || 'default']));
+    permissionPane = pane;
     if (!nativeId) void registerNewTerminal(appId, pane);
     return { pane, providerSessionId: nativeId, legacyThreadId: null };
   } catch (error) {
+    permission?.revoke();
     await tmuxService.killWindow(pane.windowId).catch(() => {});
     throw error;
   }

@@ -13,6 +13,8 @@ export type TuiPromptOption = {
 export type TuiPrompt = {
   /** Identifies the visible Codex question and choices so a stale browser cannot answer the next question. */
   codexQuestionId?: string;
+  /** Deadline for a Codex PermissionRequest whose response goes to the hook process. */
+  approvalExpiresAt?: number;
   /** Generation, native request and visible selection bound to this OpenCode control. */
   openCodeDialogId?: string;
   /** The line asking the user something, or the whole dialog text when no line is a question. */

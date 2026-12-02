@@ -233,12 +233,13 @@ export default function ChatComposer({
         </div>
       )}
 
-      {tuiPrompt?.codexQuestionId && onCloseCodexQuestion ? (
+      {tuiPrompt?.codexQuestionId && !tuiPrompt.approvalExpiresAt && onCloseCodexQuestion ? (
         <CodexQuestionPanel key={tuiPrompt.codexQuestionId} prompt={tuiPrompt} onChoose={onTuiChoose}
           onBack={onCloseCodexQuestion} onOpenTerminal={onOpenTerminal} />
       ) : tuiPrompt && (
         <div className="mx-auto max-w-[54.25rem]">
           <TuiPromptPanel
+            key={tuiPrompt.approvalExpiresAt ? tuiPrompt.codexQuestionId : undefined}
             prompt={tuiPrompt}
             autoAnswerAt={tuiAutoAnswerAt}
             onChoose={onTuiChoose}
