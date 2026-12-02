@@ -18,7 +18,7 @@ function statusPath(stateDir: string, appSessionId: string) {
 }
 
 /** The Codex pane launcher passes hooks as session flags so other applications' Codex configuration stays independent. */
-export async function prepareCodexTurnHooks(appSessionId: string, config: ReturnType<typeof getCodexCliConfig>, permissionTimeout?: number) {
+export async function prepareCodexTurnHooks(appSessionId: string, config: ReturnType<typeof getCodexCliConfig>) {
   const { pathConfig } = config;
   const workerPath = path.join(pathConfig.stateDir, workerName);
   const nativeWorkerPath = toClaudePath(workerPath, pathConfig);
@@ -46,11 +46,7 @@ export async function prepareCodexTurnHooks(appSessionId: string, config: Return
   const command = `${executable} ${quote(nativeWorkerPath)}`;
   const handler = `[{hooks=[{type="command",command=${JSON.stringify(command)},timeout=3}]}]`;
   return {
-    args: [
-      ...events.flatMap((event) => ['-c', `hooks.${event}=${handler}`]),
-      ...(permissionTimeout === undefined ? [] : ['-c',
-        `hooks.PermissionRequest=[{matcher="^Bash$",hooks=[{type="command",command=${JSON.stringify(command)},timeout=${Math.ceil(permissionTimeout / 1000) + 15}}]}]`]),
-    ],
+    args: events.flatMap((event) => ['-c', `hooks.${event}=${handler}`]),
     env: {
       [statusVariable]: destination,
       ...(pathConfig.windowsClaude && { WSLENV: [config.env.WSLENV, `${statusVariable}/p`].filter(Boolean).join(':') }),

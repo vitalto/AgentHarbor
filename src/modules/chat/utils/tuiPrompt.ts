@@ -14,8 +14,6 @@ export type TuiPromptOption = {
 export type TuiPrompt = {
   /** The live Codex drawer snapshot to match before submitting its selected answer. */
   codexQuestionId?: string;
-  /** Server-side expiration for an outstanding Codex permission hook. */
-  approvalExpiresAt?: number;
   /** Echoed with a choice so only this native OpenCode dialog can receive it. */
   openCodeDialogId?: string;
   question: string;

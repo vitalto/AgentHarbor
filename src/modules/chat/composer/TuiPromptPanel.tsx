@@ -136,7 +136,6 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
   const context = prompt.body.filter((line) => line !== prompt.question);
   const isMultiSelect = prompt.options.some((option) => typeof option.checked === 'boolean');
   const secondsLeft = useCountdown(prompt.safeguardPause ? autoAnswerAt : null);
-  const approvalSecondsLeft = useCountdown(prompt.approvalExpiresAt ?? null);
   const autoAnswerLabel = prompt.options[0]?.label;
   // The TUI does not number the confirm row, so the options after it keep their own numbers.
   const optionNumbers = prompt.options.map((_, index) =>
@@ -156,11 +155,6 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
       {secondsLeft !== null && autoAnswerLabel && (
         <p className="text-xs text-muted-foreground" data-testid="tui-auto-answer">
           Auto-selecting <span className="font-medium text-foreground">{autoAnswerLabel}</span> in {secondsLeft}s — choose another option to keep control.
-        </p>
-      )}
-      {approvalSecondsLeft !== null && (
-        <p className="text-xs text-muted-foreground">
-          {approvalSecondsLeft > 0 ? `Automatically denied in ${approvalSecondsLeft}s` : 'Approval expired'}
         </p>
       )}
 
@@ -214,7 +208,6 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
               key={`${index}-${option.label}`}
               type="button"
               role={isCheckbox ? 'checkbox' : undefined}
-              disabled={approvalSecondsLeft === 0}
               aria-checked={isCheckbox ? Boolean(option.checked) : undefined}
               onClick={() => onChoose(index)}
               className={cn(
@@ -254,7 +247,7 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
             </button>
           </>
         )}
-        {prompt.approvalExpiresAt ? null : prompt.openCodeDialogId ? onOpenTerminal && (
+        {prompt.openCodeDialogId ? onOpenTerminal && (
           <button type="button" onClick={onOpenTerminal} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Open Shell</button>
         ) : (
           <button type="button" onClick={onCancel} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Cancel (Esc)</button>

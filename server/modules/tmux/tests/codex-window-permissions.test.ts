@@ -11,9 +11,6 @@ import { tmuxService } from '@/modules/tmux/tmux.service.js';
 test('a TUI routes approvals to review, honors a read-only host and resumes only its own thread', async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'ah-codex-window-'));
   const previous = { sandbox: process.env.AH_CODEX_SANDBOX_MODE, home: process.env.AH_CODEX_HOME, stateDir: process.env.AH_STATE_DIR };
-  const manual = process.env.AH_CODEX_MANUAL_APPROVAL;
-  const timeout = process.env.AH_CODEX_PERMISSION_TIMEOUT_SECONDS;
-  delete process.env.AH_CODEX_MANUAL_APPROVAL;
   process.env.AH_CODEX_SANDBOX_MODE = 'read-only';
   process.env.AH_CODEX_HOME = home;
   process.env.AH_STATE_DIR = home;
@@ -24,10 +21,6 @@ test('a TUI routes approvals to review, honors a read-only host and resumes only
     else process.env.AH_CODEX_HOME = previous.home;
     if (previous.stateDir === undefined) delete process.env.AH_STATE_DIR;
     else process.env.AH_STATE_DIR = previous.stateDir;
-    if (manual === undefined) delete process.env.AH_CODEX_MANUAL_APPROVAL;
-    else process.env.AH_CODEX_MANUAL_APPROVAL = manual;
-    if (timeout === undefined) delete process.env.AH_CODEX_PERMISSION_TIMEOUT_SECONDS;
-    else process.env.AH_CODEX_PERMISSION_TIMEOUT_SECONDS = timeout;
     await rm(home, { recursive: true, force: true });
   });
   const row = { provider: 'codex', project_path: "/work/it's mine", model: 'test-model', effort: 'high', provider_session_id: null as string | null };
@@ -36,10 +29,8 @@ test('a TUI routes approvals to review, honors a read-only host and resumes only
   t.mock.method(tmuxService, 'listPanes', async () => []);
   t.mock.method(tmuxService, 'inspectPane', async () => { throw new Error('Test pane closed'); });
   const launches: string[] = [];
-  const permissionPorts: Array<string | undefined> = [];
   t.mock.method(tmuxService, 'newWindow', async ({ command, env }: Parameters<typeof tmuxService.newWindow>[0]) => {
     launches.push(command);
-    permissionPorts.push(env?.AH_CODEX_PERMISSION_PORT);
     assert.match(env?.AH_CODEX_TURN_STATUS ?? '', /codex-turn-status[/\\][a-f0-9]{64}\.json$/);
     return { windowId: '@1', paneId: '%1' };
   });
@@ -71,13 +62,4 @@ test('a TUI routes approvals to review, honors a read-only host and resumes only
     assert.ok(command.includes("'--dangerously-bypass-approvals-and-sandbox'"));
     assert.doesNotMatch(command, /'--sandbox'|'--ask-for-approval'|approvals_reviewer|--remote/);
   }
-  assert.ok(permissionPorts.every((port) => port === undefined));
-  process.env.AH_CODEX_MANUAL_APPROVAL = '1';
-  process.env.AH_CODEX_PERMISSION_TIMEOUT_SECONDS = '4';
-  await ensureCodexWindow('test-app');
-  assert.match(launches[4], /hooks\.PermissionRequest=.*timeout=19/);
-  assert.match(launches[4], /approvals_reviewer="user"/);
-  assert.match(launches[4], /'--sandbox' 'workspace-write'/);
-  assert.doesNotMatch(launches[4], /bypass|--remote/);
-  assert.match(permissionPorts[4] ?? '', /^\d+$/);
 });
