@@ -6,6 +6,7 @@ import { findCodexWindow, inspectCodexWindow } from '@/modules/tmux/codex-window
 import type { MonitorSocket } from '@/modules/tmux/session-monitor.service.js';
 import { tmuxService } from '@/modules/tmux/tmux.service.js';
 import { keysForOption, keysToReachOption } from '@/modules/tmux/tui-prompt.js';
+import { codexPermissions, isCodexPermissionCallback } from '@/modules/tmux/codex-permission-hook.js';
 
 type ChatWatch = { sockets: Set<MonitorSocket>; prompt?: string | null; output: string; size?: number };
 
@@ -30,8 +31,9 @@ export function createCodexTerminalMonitor(isProcessing: (appId: string) => bool
       await Promise.all([...watches].map(async ([appId, watch]) => {
         const owned = await findCodexWindow(appId, panes);
         const state = owned && await inspectCodexWindow(appId, owned.pane).catch(() => null);
-        const prompt = state?.screen.dialog
-          ? JSON.stringify({ kind: 'tui_prompt', sessionId: appId, prompt: state.screen.dialog }) : null;
+        const dialog = codexPermissions.prompt(appId) ?? state?.screen.dialog;
+        const prompt = dialog
+          ? JSON.stringify({ kind: 'tui_prompt', sessionId: appId, prompt: dialog }) : null;
         if (prompt !== watch.prompt) {
           watch.prompt = prompt;
           broadcast(watch, prompt ?? JSON.stringify({ kind: 'tui_prompt_cleared', sessionId: appId }));
@@ -92,6 +94,9 @@ export function createCodexTerminalMonitor(isProcessing: (appId: string) => bool
       return true;
     },
     async chooseOption(appId: string, optionIndex: number, questionId?: string) {
+      if (questionId && isCodexPermissionCallback(questionId)) {
+        return codexPermissions.choose(appId, questionId, optionIndex);
+      }
       const owned = await findCodexWindow(appId);
       if (!owned || answering.has(appId)) return false;
       const { screen, providerSessionId } = await inspectCodexWindow(appId, owned.pane);

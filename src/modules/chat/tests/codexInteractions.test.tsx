@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { CodexQuestionHistory } from '@/modules/chat/composer/CodexQuestionHistory';
 import { CodexQuestionPanel } from '@/modules/chat/composer/CodexQuestionPanel';
+import TuiPromptPanel from '@/modules/chat/composer/TuiPromptPanel';
 import { buildTranscriptMarkdown } from '@/modules/chat/export/buildTranscriptMarkdown';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
@@ -40,6 +41,32 @@ const draw = (message: ChatMessage, viewedSession = sessionId, reply = vi.fn()) 
 );
 
 describe('Codex interactions in the transcript', () => {
+  it('shows the command and disables both decisions after the server deadline without sending keys', () => {
+    vi.useFakeTimers();
+    try {
+      const choose = vi.fn(), cancel = vi.fn(), sendKey = vi.fn();
+      const command = 'Write-Output ok';
+      render(<TuiPromptPanel
+        prompt={{
+          question: 'Allow Codex to run this command?', body: [command],
+          codexQuestionId: 'permission:test', approvalExpiresAt: Date.now() + 1000,
+          options: ['Allow once', 'Deny'].map((label) => ({ label, selected: false, detail: null, freeText: false })),
+        }}
+        onChoose={choose} onCancel={cancel} onKey={sendKey}
+      />);
+      expect(screen.getByText(command)).toBeTruthy();
+      expect(screen.queryByText('Cancel (Esc)')).toBeNull();
+      const allow = screen.getByRole<HTMLButtonElement>('button', { name: /Allow once/ });
+      fireEvent.click(allow);
+      expect(choose).toHaveBeenCalledExactlyOnceWith(0);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(allow.disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /Deny/ }).disabled).toBe(true);
+      expect(sendKey).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('keeps older questions accessible on a tail-only page, deduplicates live echoes and scopes the list to the current session', () => {
     const live = normalizedToChatMessages([ask, accepted]);
     const view = render(<CodexQuestionHistory sessionId={sessionId} saved={[ask]} live={live} />);
