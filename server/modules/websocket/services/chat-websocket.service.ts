@@ -656,7 +656,8 @@ async function handleChatAbort(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  if (sessionsDb.getSessionById(sessionId)?.provider === 'opencode') {
+  const provider = sessionsDb.getSessionById(sessionId)?.provider;
+  if (provider === 'opencode') {
     try {
       if (!await dependencies.runtime.abort('opencode', sessionId)) throw Error('OpenCode has no verified active turn.');
       if (run?.status === 'running') chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
@@ -666,6 +667,14 @@ async function handleChatAbort(
     return;
   }
   if (!run || run.status !== 'running') {
+    if (provider === 'codex') {
+      try {
+        if (await dependencies.runtime.abort(provider, sessionId)) return;
+      } catch (error) {
+        sendProtocolError(ws, 'TUI_NOT_AVAILABLE', error instanceof Error ? error.message : 'Codex interrupt unavailable.', sessionId);
+        return;
+      }
+    }
     sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
     return;
   }

@@ -15,6 +15,33 @@ const nativeId = '01999999-abcd-7123-9876-123456789abc';
 const appId = 'app-session';
 const event = (type: string, payload: AnyRecord) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n';
 
+test('a working Codex pane can be interrupted without a registered chat turn', async (t) => {
+  const title = nativeId.slice(0, 29) + '...';
+  const pane = { windowName: 'codex-' + appId, windowId: '@1', paneId: '%1', dead: false, title };
+  t.mock.method(sessionsDb, 'getSessionById', () => ({ provider: 'codex', provider_session_id: nativeId }));
+  t.mock.method(tmuxService, 'listPanes', async () => [pane]);
+  t.mock.method(tmuxService, 'readWindowOption', async () => pane.paneId);
+  let working = true;
+  let currentTitle = '01999999-1234-7456-9876-123456789abc';
+  t.mock.method(tmuxService, 'inspectPane', async () => ({
+    title: currentTitle, dead: false, cursorVisible: true, cursorX: 2, cursorY: 1,
+    lines: [working ? '• Working (1s • esc to interrupt)' : 'Press esc to interrupt at any time.', '›'],
+  }));
+  const escape = t.mock.method(tmuxService, 'sendKeys', async (paneId: string, keys: string[], literal?: boolean, expectedTitle?: string) => {
+    assert.equal(paneId, pane.paneId);
+    assert.deepEqual(keys, ['Escape']);
+    assert.equal(literal, false);
+    assert.equal(expectedTitle, title);
+    working = false;
+  });
+
+  assert.equal(await codexRuntime.abort(appId), false);
+  currentTitle = title;
+  assert.deepEqual(await Promise.all([codexRuntime.abort(appId), codexRuntime.abort(appId)]), [true, true]);
+  assert.equal(await codexRuntime.abort(appId), false);
+  assert.equal(escape.mock.callCount(), 1);
+});
+
 for (const scenario of ['new', 'resume', 'interrupt', 'interrupt Windows Codex via WSL', 'cancel before send', 'draft', 'switched', 'timeout', 'slow completion', 'active hook']) {
   const description = scenario === 'resume' ? 'a busy image follow-up leaves the composer ready for the next turn' : scenario;
   test('Codex TUI transport: ' + description, async (t) => {
