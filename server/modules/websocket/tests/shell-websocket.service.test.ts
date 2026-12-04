@@ -64,6 +64,7 @@ function createHarness(overrides: {
   const spawns: SpawnCall[] = [];
   const ptys: Array<ReturnType<typeof createFakePty>> = [];
   const newWindows: Array<{ cwd: string; name: string; command: string; env?: Record<string, string> }> = [];
+  const copyModeExits: string[] = [];
   const tmux = {
     ensureAgentWindow: overrides.ensureAgentWindow ?? (async (appSessionId: string): Promise<PaneSession> => ({
       pane: pane('@5', 'project', { cwd: '/mnt/d/Develop/X' }),
@@ -82,6 +83,7 @@ function createHarness(overrides: {
     socketArgs: () => [] as string[],
     countViewers: async () => overrides.viewers ?? 0,
     killWindow: async (windowId: string) => void killedWindows.push(windowId),
+    exitCopyMode: async (target: string) => void copyModeExits.push(target),
   };
   const dependencies = {
     tmux,
@@ -94,7 +96,7 @@ function createHarness(overrides: {
   };
   const socket = createFakeSocket();
   handleShellConnection(socket as never, dependencies);
-  return { socket, spawns, ptys, newWindows, killedWindows };
+  return { socket, spawns, ptys, newWindows, killedWindows, copyModeExits };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -245,6 +247,18 @@ test('viewer output, input and resize are relayed', async () => {
   assert.deepEqual(socket.frames, [{ type: 'output', data: 'live screen' }]);
   assert.deepEqual(ptys[0].written, ['ls\r']);
   assert.deepEqual(ptys[0].resized, [[100, 30]]);
+});
+
+test('scrolling to the bottom exits copy mode for the connected view without typing into the pane', async () => {
+  const { socket, spawns, ptys, copyModeExits } = createHarness();
+  socket.emit('message', JSON.stringify({ type: 'init', sessionId: 'app-1' }));
+  await settle();
+
+  socket.emit('message', JSON.stringify({ type: 'scroll-to-bottom' }));
+  await settle();
+
+  assert.deepEqual(copyModeExits, [`=${spawns[0].args[5]}:`]);
+  assert.deepEqual(ptys[0].written, []);
 });
 
 test('a viewer that cannot be spawned is reported as an error frame', async () => {

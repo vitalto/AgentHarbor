@@ -40,6 +40,7 @@ type ShellTmuxGateway = {
   killWindow: (windowId: string) => Promise<void>;
   sessionName: () => string;
   socketArgs: () => string[];
+  exitCopyMode: (target: string) => Promise<void>;
 };
 
 type ShellWebSocketDependencies = {
@@ -60,6 +61,7 @@ const defaultTmuxGateway: ShellTmuxGateway = {
   killWindow: (windowId) => tmuxService.killWindow(windowId),
   sessionName: () => tmuxService.sessionName(),
   socketArgs: () => tmuxService.socketArgs(),
+  exitCopyMode: (target) => tmuxService.exitCopyMode(target),
 };
 
 const SAFE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_.\-:]+$/;
@@ -205,7 +207,7 @@ async function resolveTargetWindow(
 export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocketDependencies = {}): void {
   const gateway = dependencies.tmux ?? defaultTmuxGateway;
   const spawnPty = dependencies.spawnPty ?? pty.spawn;
-  let viewer: IPty | null = null;
+  let viewer: { terminal: IPty; tmuxTarget: string } | null = null;
   let initGeneration = 0;
   let socketClosed = false;
   let terminalSize = { cols: 80, rows: 24 };
@@ -216,7 +218,7 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
     const windowId = attachedWindowId;
     viewer = null;
     attachedWindowId = null;
-    current?.kill();
+    current?.terminal.kill();
     if (windowId) {
       // Give tmux a moment to drop the killed viewer's session before counting who still looks.
       setTimeout(() => void closeShellWindowIfIdle(gateway, windowId).catch(() => undefined), VIEWER_DETACH_SETTLE_MS);
@@ -231,13 +233,13 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
 
     let spawned: IPty;
     let windowId: string;
+    const viewerName = `ah-v-${randomBytes(4).toString('hex')}`;
     try {
       const target = await resolveTargetWindow(message, gateway);
       windowId = target.windowId;
       if (socketClosed || generation !== initGeneration) {
         return;
       }
-      const viewerName = `ah-v-${randomBytes(4).toString('hex')}`;
       // The window keeps its own working directory; the viewer client only needs one that exists.
       spawned = spawnPty('tmux', buildViewerArgs(gateway, windowId, viewerName, target.paneId), {
         name: 'xterm-256color',
@@ -250,14 +252,14 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
       sendFrame(ws, { type: 'error', message: error instanceof Error ? error.message : String(error) });
       return;
     }
-    viewer = spawned;
+    viewer = { terminal: spawned, tmuxTarget: `=${viewerName}:` };
     attachedWindowId = windowId;
 
     spawned.onData((chunk) => {
       sendFrame(ws, { type: 'output', data: chunk });
     });
     spawned.onExit(({ exitCode }) => {
-      if (viewer !== spawned) {
+      if (viewer?.terminal !== spawned) {
         return;
       }
       viewer = null;
@@ -278,13 +280,25 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
     }
 
     if (message.type === 'input') {
-      viewer?.write(readString(message.data));
+      viewer?.terminal.write(readString(message.data));
+      return;
+    }
+
+    if (message.type === 'scroll-to-bottom') {
+      const current = viewer;
+      if (current) {
+        void gateway.exitCopyMode(current.tmuxTarget).catch((error: unknown) => {
+          if (viewer === current) {
+            sendFrame(ws, { type: 'error', message: error instanceof Error ? error.message : String(error) });
+          }
+        });
+      }
       return;
     }
 
     if (message.type === 'resize') {
       terminalSize = { cols: readNumber(message.cols, terminalSize.cols), rows: readNumber(message.rows, terminalSize.rows) };
-      viewer?.resize(terminalSize.cols, terminalSize.rows);
+      viewer?.terminal.resize(terminalSize.cols, terminalSize.rows);
     }
   });
 

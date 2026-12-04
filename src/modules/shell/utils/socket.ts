@@ -25,7 +25,7 @@ type ShellInputMessage = {
   data: string;
 };
 
-type ShellOutgoingMessage = ShellInitMessage | ShellResizeMessage | ShellInputMessage;
+type ShellOutgoingMessage = ShellInitMessage | ShellResizeMessage | ShellInputMessage | { type: 'scroll-to-bottom' };
 
 type ShellIncomingMessage =
   | { type: 'output'; data: string }

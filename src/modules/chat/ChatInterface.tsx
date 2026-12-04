@@ -395,7 +395,7 @@ function ChatInterface({
   usePaletteOpsRegister({ insertComposerText });
 
   useEffect(() => {
-    if (!canAbortSession || viewedTui.prompt) {
+    if (!isActive || !canAbortSession || viewedTui.prompt) {
       return;
     }
 
@@ -412,7 +412,7 @@ function ChatInterface({
     return () => {
       document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
     };
-  }, [canAbortSession, handleAbortSession, viewedTui.prompt]);
+  }, [isActive, canAbortSession, handleAbortSession, viewedTui.prompt]);
 
   useEffect(() => {
     return () => {

@@ -18,7 +18,6 @@ type Shortcut =
   | { type: 'arrow'; id: string; sequence: string; icon: 'up' | 'down' | 'left' | 'right' };
 
 const MOBILE_KEYS: Shortcut[] = [
-  { type: 'key', id: 'esc', label: 'Esc', sequence: '\x1b' },
   { type: 'key', id: 'tab', label: 'Tab', sequence: '\t' },
   { type: 'key', id: 'shift-tab', label: '\u21e7Tab', sequence: '\x1b[Z' },
   { type: 'modifier', id: 'ctrl', label: 'CTRL', modifier: 'ctrl' },
@@ -41,7 +40,6 @@ type TerminalShortcutsPanelProps = {
   wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
   isConnected: boolean;
-  bottomOffset?: string;
 };
 
 const preventFocusSteal = (e: React.PointerEvent) => e.preventDefault();
@@ -58,7 +56,6 @@ export default function TerminalShortcutsPanel({
   wsRef,
   terminalRef,
   isConnected,
-  bottomOffset = 'bottom-0',
 }: TerminalShortcutsPanelProps) {
   const { t } = useTranslation('settings');
   const [ctrlActive, setCtrlActive] = useState(false);
@@ -73,7 +70,8 @@ export default function TerminalShortcutsPanel({
 
   const scrollToBottom = useCallback(() => {
     terminalRef.current?.scrollToBottom();
-  }, [terminalRef]);
+    sendSocketMessage(wsRef.current, { type: 'scroll-to-bottom' });
+  }, [terminalRef, wsRef]);
 
   const pasteFromClipboard = useCallback(async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
@@ -110,72 +108,83 @@ export default function TerminalShortcutsPanel({
   );
 
   return (
-    <div className={`pointer-events-none fixed inset-x-0 ${bottomOffset} z-20 px-2 md:hidden`}>
-      <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-lg border border-border bg-card/95 px-1.5 py-1.5 shadow-lg backdrop-blur-sm [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="shrink-0 px-2 pb-2 md:hidden">
+      <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1.5">
         <button
           type="button"
           onPointerDown={preventFocusSteal}
-          onClick={() => {
-            void pasteFromClipboard();
-          }}
+          onClick={() => handleKeyPress('\x1b')}
           disabled={!isConnected}
-          className={ICON_BTN}
-          title={t('terminalShortcuts.paste', { defaultValue: 'Paste' })}
-          aria-label={t('terminalShortcuts.paste', { defaultValue: 'Paste' })}
+          className={KEY_BTN}
         >
-          <Clipboard className="h-4 w-4" />
+          Esc
         </button>
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onPointerDown={preventFocusSteal}
+            onClick={() => {
+              void pasteFromClipboard();
+            }}
+            disabled={!isConnected}
+            className={ICON_BTN}
+            title={t('terminalShortcuts.paste', { defaultValue: 'Paste' })}
+            aria-label={t('terminalShortcuts.paste', { defaultValue: 'Paste' })}
+          >
+            <Clipboard className="h-4 w-4" />
+          </button>
 
-        {MOBILE_KEYS.map((key) => {
-          if (key.type === 'modifier') {
-            const isActive = key.modifier === 'ctrl' ? ctrlActive : altActive;
-            const toggle =
-              key.modifier === 'ctrl'
-                ? () => setCtrlActive((v) => !v)
-                : () => setAltActive((v) => !v);
+          {MOBILE_KEYS.map((key) => {
+            if (key.type === 'modifier') {
+              const isActive = key.modifier === 'ctrl' ? ctrlActive : altActive;
+              const toggle =
+                key.modifier === 'ctrl'
+                  ? () => setCtrlActive((v) => !v)
+                  : () => setAltActive((v) => !v);
+              return (
+                <button
+                  type="button"
+                  key={key.id}
+                  onPointerDown={preventFocusSteal}
+                  onClick={toggle}
+                  disabled={!isConnected}
+                  className={isActive ? KEY_BTN_ACTIVE : KEY_BTN}
+                >
+                  {key.label}
+                </button>
+              );
+            }
+
+            if (key.type === 'arrow') {
+              const Icon = ARROW_ICONS[key.icon];
+              return (
+                <button
+                  type="button"
+                  key={key.id}
+                  onPointerDown={preventFocusSteal}
+                  onClick={() => sendInput(key.sequence)}
+                  disabled={!isConnected}
+                  className={ICON_BTN}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              );
+            }
+
             return (
               <button
                 type="button"
                 key={key.id}
                 onPointerDown={preventFocusSteal}
-                onClick={toggle}
+                onClick={() => handleKeyPress(key.sequence)}
                 disabled={!isConnected}
-                className={isActive ? KEY_BTN_ACTIVE : KEY_BTN}
+                className={KEY_BTN}
               >
                 {key.label}
               </button>
             );
-          }
-
-          if (key.type === 'arrow') {
-            const Icon = ARROW_ICONS[key.icon];
-            return (
-              <button
-                type="button"
-                key={key.id}
-                onPointerDown={preventFocusSteal}
-                onClick={() => sendInput(key.sequence)}
-                disabled={!isConnected}
-                className={ICON_BTN}
-              >
-                <Icon className="h-4 w-4" />
-              </button>
-            );
-          }
-
-          return (
-            <button
-              type="button"
-              key={key.id}
-              onPointerDown={preventFocusSteal}
-              onClick={() => handleKeyPress(key.sequence)}
-              disabled={!isConnected}
-              className={KEY_BTN}
-            >
-              {key.label}
-            </button>
-          );
-        })}
+          })}
+        </div>
 
         <button
           type="button"

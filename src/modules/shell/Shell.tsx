@@ -240,15 +240,14 @@ export default function Shell({
 
   if (minimal) {
     return (
-      <>
+      <div className="flex h-full flex-col">
         <ShellMinimalView terminalContainerRef={terminalContainerRef} />
         <TerminalShortcutsPanel
           wsRef={wsRef}
           terminalRef={terminalRef}
           isConnected={isConnected}
-          bottomOffset="bottom-0"
         />
-      </>
+      </div>
     );
   }
 
@@ -278,7 +277,7 @@ export default function Shell({
         disableRestart={isRestarting || !isInitialized}
       />
 
-      <div className="relative flex-1 overflow-hidden p-2">
+      <div className="relative min-h-0 flex-1 overflow-hidden p-2">
         <div
           ref={terminalContainerRef}
           className="h-full w-full focus:outline-none"
