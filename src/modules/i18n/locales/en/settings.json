@@ -101,7 +101,7 @@
     "shiftTab": "Shift+Tab",
     "arrowUp": "Arrow Up",
     "arrowDown": "Arrow Down",
-    "scrollDown": "Scroll Down",
+    "scrollDown": "Jump to bottom",
     "handle": {
       "closePanel": "Close shortcuts panel",
       "openPanel": "Open shortcuts panel"

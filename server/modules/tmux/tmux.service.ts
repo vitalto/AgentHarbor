@@ -203,6 +203,12 @@ export function createTmuxService(options: { socketName?: string; session?: stri
       await run(['select-window', '-t', windowId]);
     },
 
+    /** Returns the browser's current pane from copy mode to live output. */
+    async exitCopyMode(target: string): Promise<void> {
+      await run(['if-shell', '-F', '-t', target, '#{==:#{pane_mode},copy-mode}',
+        `send-keys -X -t ${quoteForShell(target)} cancel`]);
+    },
+
     /** A user option (`@name`) on the window: it lives as long as the window, across app restarts. */
     async setWindowOption(windowId: string, name: string, value: string): Promise<void> {
       await run(['set-option', '-w', '-t', windowId, name, value]);
