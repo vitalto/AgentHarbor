@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { sessionsDb } from '@/modules/database/index.js';
 import { quoteForShell } from '@/modules/tmux/agent-launch.js';
 import { AgentWindowError } from '@/modules/tmux/agent-windows.service.js';
-import { getCodexCliConfig } from '@/modules/tmux/codex-cli.js';
+import { getCodexCliConfig, sendCodexEscape } from '@/modules/tmux/codex-cli.js';
 import { isArchivedCodexRollout, recoverSessionTranscript } from '@/shared/index.js';
 import { listLockedCodexThreads } from '@/modules/tmux/codex-thread-locks.js';
 import { prepareCodexTurnHooks } from '@/modules/tmux/codex-turn-hook.js';
@@ -19,6 +19,7 @@ const paneIdOption = '@agentharbor-codex-pane';
 const selectionOption = '@agentharbor-codex-selection';
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const starting = new Map<string, ReturnType<typeof openWindow>>();
+const pendingInterrupts = new Map<string, Promise<boolean>>();
 
 function titleIdPrefix(title: string) {
   if (uuid.test(title)) return title;
@@ -55,6 +56,33 @@ export async function findCodexWindow(appId: string, panes?: AgentPane[]) {
     if (matches) return { pane, providerSessionId: nativeId, ...owner };
   }
   return null;
+}
+
+async function interruptWorkingPane(appId: string): Promise<boolean> {
+  const owned = await findCodexWindow(appId);
+  if (!owned?.providerSessionId) return false;
+  const { paneId } = owned.pane;
+  const screen = await readCodexScreen(paneId);
+  const prefix = titleIdPrefix(screen.title);
+  if (!screen.turnStatus || !prefix || !owned.providerSessionId.startsWith(prefix)) return false;
+  await sendCodexEscape(paneId, screen.title);
+  const deadline = Date.now() + 2500;
+  do {
+    const current = await readCodexScreen(paneId);
+    if (current.title !== screen.title || !current.turnStatus
+      || current.turnStatus.elapsedSeconds < screen.turnStatus.elapsedSeconds) return true;
+    await delay(100);
+  } while (Date.now() < deadline);
+  throw new AgentWindowError('Codex is still running after receiving Escape.');
+}
+
+/** Lets the Codex runtime interrupt a running turn that was started in the terminal or survived a server restart. */
+export function interruptOwnedCodexTurn(appId: string): Promise<boolean> {
+  const pending = pendingInterrupts.get(appId);
+  if (pending) return pending;
+  const interrupt = interruptWorkingPane(appId).finally(() => pendingInterrupts.delete(appId));
+  pendingInterrupts.set(appId, interrupt);
+  return interrupt;
 }
 
 async function openWindow(appId: string) {
@@ -245,7 +273,7 @@ export async function sendCodexRuntimePrompt(providerSessionId: string, pane: Ag
   return typeCodexInput(pane.paneId, text, [], screen.title, { acceptIdleScreen });
 }
 
-type LiveThread = { providerSessionId: string; updatedAt?: number; activity: 'idle' | 'waiting' | 'working' | 'unknown'; backgroundTerminalCount?: number; pendingQuestionCount?: number; statusText?: string; turnStartedAt?: number; pane: AgentPane | null };
+type LiveThread = { providerSessionId: string; updatedAt?: number; activity: 'idle' | 'waiting' | 'working' | 'unknown'; canInterrupt?: boolean; backgroundTerminalCount?: number; pendingQuestionCount?: number; statusText?: string; turnStartedAt?: number; pane: AgentPane | null };
 let snapshot: { expires: number; promise: Promise<LiveThread[]> } | null = null;
 
 async function queryLiveThreads(): Promise<LiveThread[]> {
@@ -266,6 +294,7 @@ async function queryLiveThreads(): Promise<LiveThread[]> {
     const current = sessionsDb.getSessionByProviderSessionId(id);
     live.set(id, {
       providerSessionId: id, activity: screen.activity, backgroundTerminalCount: screen.backgroundTerminalCount,
+      canInterrupt: Boolean(fromTitle && screen.turnStatus),
       pendingQuestionCount: screen.pendingQuestionCount,
       ...(screen.turnStatus && {
         statusText: screen.turnStatus.label,

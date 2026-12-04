@@ -37,10 +37,9 @@ const BACKGROUND_OUTPUT_TAIL_BYTES = 16 * 1024;
  * abort — a task is stopped by id through `chat.stop-task` instead. `tasks`
  * rides along on both kinds whenever the session has any.
  *
- * A turn driven outside AgentHarbor — the Claude CLI in the Shell view, or a
- * terminal the user opened themselves — is listed the same way, with
- * `canInterrupt: false` because there is no run here to abort, and a
- * `statusText` saying where the work is happening.
+ * A turn driven from a terminal is listed with a status even when it has no
+ * chat run. An owned Codex terminal can receive an interrupt while its
+ * current thread and running state are verified.
  */
 type RunningSessionEntry = {
   sessionId: string;
@@ -49,7 +48,7 @@ type RunningSessionEntry = {
   lastSeq: number;
   background?: true;
   terminalOnly?: true;
-  canInterrupt?: false;
+  canInterrupt?: boolean;
   statusText?: string;
   tasks?: BackgroundTaskSummary[];
 };
@@ -262,7 +261,7 @@ export const sessionsService = {
       if (entries.some((entry) => entry.sessionId === session.session_id)) continue;
       entries.push({
         sessionId: session.session_id, provider: 'codex', startedAt: thread.turnStartedAt, terminalOnly: true,
-        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0, canInterrupt: false,
+        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0, canInterrupt: thread.canInterrupt === true,
         statusText: thread.statusText ?? (thread.activity === 'waiting' ? 'Waiting for your answer' : 'Working in the terminal'),
       });
     }

@@ -6,7 +6,7 @@ import { getCodexModelCatalog } from '@/modules/providers/list/codex/codex-model
 import { findCodexRollout, readCodexRollout } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { readCodexUsage } from '@/modules/providers/list/codex/codex-usage.js';
 import {
-  applyCodexSelection, createTranscriptTail, ensureCodexWindow, getCodexCliConfig, readCodexScreen, readCodexTurnHook,
+  applyCodexSelection, createTranscriptTail, ensureCodexWindow, getCodexCliConfig, interruptOwnedCodexTurn, readCodexScreen, readCodexTurnHook,
   sendCodexEscape, stageAttachmentForClaude, typeCodexInput, waitForCodexComposer,
 } from '@/modules/tmux/index.js';
 import {
@@ -66,7 +66,7 @@ export function steerCodexTurn(sessionId: string, command: string, options: AnyR
 
 async function interruptCodexTurn(sessionId: string) {
   const pending = turns.get(sessionId);
-  if (!pending) return false;
+  if (!pending) return interruptOwnedCodexTurn(sessionId);
   if (!pending.submitted) {
     pending.startup.abort();
     if (!await pending.ready) return true;

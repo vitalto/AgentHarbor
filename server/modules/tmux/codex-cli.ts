@@ -56,11 +56,11 @@ export async function pasteCodexText(paneId: string, text: string,
 }
 
 /** The Codex runtime interrupts turns with this key. Windows Codex launched through WSL needs a console key event for Escape. */
-export function sendCodexEscape(paneId: string): Promise<void> {
+export function sendCodexEscape(paneId: string, expectedTitle?: string): Promise<void> {
   if (getCodexCliConfig().pathConfig.windowsClaude) {
-    return tmuxService.pasteText(paneId, windowsKey(27, 1, 27));
+    return tmuxService.pasteText(paneId, windowsKey(27, 1, 27), expectedTitle);
   }
-  return tmuxService.sendKeys(paneId, ['Escape']);
+  return tmuxService.sendKeys(paneId, ['Escape'], false, expectedTitle);
 }
 
 /** Used by the Codex input driver after it finds a nonempty composer on the intended thread. */
