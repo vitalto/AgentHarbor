@@ -1,0 +1,166 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  COMMAND_TIMEOUT_MS,
+  buildManagerArgs,
+  downloadScript,
+  ensureScript,
+  findAgyPath,
+  parseStatus,
+  readConfig,
+  runCommand,
+  toWindowsPath,
+  toWslPath,
+  writeConfig,
+} from './patcher-store.mjs';
+
+const ACTION_LABELS = { patch: 'Patch', restore: 'Restore' };
+
+/** Endpoint logic for the Antigravity patcher page; transport lives in server.mjs. */
+export function createPatcherApp({
+  dataDir,
+  platform = process.platform,
+  env = process.env,
+  spawnImpl,
+  fetchImpl = fetch,
+  run,
+  findAgy,
+} = {}) {
+  const configPath = path.join(dataDir, 'config.json');
+  const execute = run ?? ((command, args) => runCommand({
+    command,
+    args,
+    spawnImpl,
+    timeoutMs: COMMAND_TIMEOUT_MS,
+  }));
+  const discover = findAgy ?? ((input) => findAgyPath(input));
+
+  let queue = Promise.resolve();
+  const serialize = (task) => {
+    const next = queue.then(task, task);
+    queue = next.then(() => undefined, () => undefined);
+    return next;
+  };
+
+  const pythonFor = (config) => config.pythonPath || (platform === 'win32' ? 'python' : 'python3');
+  const usesWindowsPaths = (python) => platform === 'linux' && /\.exe$/i.test(python);
+
+  const commandPath = (value, python) => {
+    if (!value) return null;
+    if (usesWindowsPaths(python)) return toWindowsPath(value) ?? value;
+    return platform === 'linux' ? (toWslPath(value) ?? value) : value;
+  };
+
+  const scriptPath = (value, python) => (usesWindowsPaths(python) ? (toWindowsPath(value) ?? value) : value);
+
+  const windowsUserNames = () => {
+    if (platform !== 'linux') return [];
+    try {
+      return fs.readdirSync('/mnt/c/Users');
+    } catch {
+      return [];
+    }
+  };
+
+  const resolveContext = async () => {
+    const script = await ensureScript({ dir: dataDir, fetchImpl });
+    const config = readConfig(configPath);
+    const python = pythonFor(config);
+    let agyPath = config.agyPath;
+    if (!agyPath) {
+      agyPath = await discover({ platform, env, userNames: windowsUserNames(), run: execute });
+    }
+    return { script, config, python, agyPath };
+  };
+
+  const runStatus = (context) => {
+    const target = commandPath(context.agyPath, context.python);
+    if (!target) return Promise.resolve(null);
+    return execute(context.python, buildManagerArgs({
+      scriptPath: scriptPath(context.script.path, context.python),
+      agyPath: target,
+      action: 'status',
+    }));
+  };
+
+  const runAction = async (action, context) => {
+    const target = commandPath(context.agyPath, context.python);
+    if (!target) return { error: 'Antigravity CLI not found. Set its path in settings.' };
+
+    const args = buildManagerArgs({
+      scriptPath: scriptPath(context.script.path, context.python),
+      agyPath: target,
+      action,
+    });
+    const result = await execute(context.python, args);
+    if (result.timedOut) {
+      return { error: `${ACTION_LABELS[action] ?? action} timed out`, output: result.output };
+    }
+    const status = await runStatus(context);
+    return {
+      action,
+      output: result.output,
+      code: result.code,
+      agyPath: context.agyPath,
+      python: context.python,
+      scriptPath: context.script.path,
+      scriptInstalled: true,
+      configured: context.config,
+      state: parseStatus(status?.output ?? ''),
+    };
+  };
+
+  const handleRequest = async ({ method, path: route, body }) => {
+    if (route === '/state' && method === 'GET') {
+      const context = await resolveContext();
+      const result = await runStatus(context);
+      return {
+        status: 200,
+        payload: {
+          agyPath: context.agyPath,
+          python: context.python,
+          scriptPath: context.script.path,
+          scriptInstalled: true,
+          configured: context.config,
+          output: result?.output ?? '',
+          state: parseStatus(result?.output ?? ''),
+          timedOut: result?.timedOut ?? false,
+        },
+      };
+    }
+
+    if (route === '/action' && method === 'POST') {
+      const action = body?.action;
+      if (action !== 'patch' && action !== 'restore') {
+        return { status: 200, payload: { error: 'Unknown action' } };
+      }
+      const context = await resolveContext();
+      return { status: 200, payload: await runAction(action, context) };
+    }
+
+    if (route === '/script' && method === 'POST') {
+      const script = await downloadScript({ dir: dataDir, fetchImpl });
+      return { status: 200, payload: { scriptPath: script.path, scriptInstalled: true } };
+    }
+
+    if (route === '/config' && method === 'PUT') {
+      const config = writeConfig(configPath, body ?? {});
+      return { status: 200, payload: { configured: config } };
+    }
+
+    return { status: 404, payload: { error: `Unknown route ${method} ${route}` } };
+  };
+
+  return {
+    handle(request) {
+      return serialize(async () => {
+        try {
+          return await handleRequest(request);
+        } catch (error) {
+          return { status: 200, payload: { error: error?.message ?? String(error) } };
+        }
+      });
+    },
+  };
+}
