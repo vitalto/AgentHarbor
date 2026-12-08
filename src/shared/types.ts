@@ -719,21 +719,10 @@ type MessageKind =
 
 //----------------- CHAT COMPOSER ------------
 
-/** Result payload of the chat `/model` slash command, describing the session's current provider and model plus the model catalog it may switch to, used to populate the command modal's model picker. */
-export type ModelCommandData = {
-  current?: {
-    provider?: string;
-    providerLabel?: string;
-    model?: string;
-    /** Model id that wrote the session's latest reply; null before the first one. */
-    answeringModel?: string | null;
-    /** Reasoning effort that reply ran at; null before the first one or when the transcript does not say. */
-    answeringEffort?: string | null;
-  };
-  available?: Partial<Record<LLMProvider, string[]>>;
-  availableModels?: string[];
-  availableOptions?: ProviderModelOption[];
-  defaultModel?: string;
+/** Model and effort of the session's latest reply, with null for missing or unknown values. */
+export type SessionLastReply = {
+  model: string | null;
+  effort: string | null;
 };
 
 /** Result payload of the chat `/cost` slash command, carrying the session's token usage totals and input/output breakdown for the command modal's usage view. */
@@ -781,11 +770,12 @@ export type HelpCommandData = {
   }>;
 };
 
-/** Wrapper pairing a CommandModalKind with its matching command result data; pass it as the single payload prop that tells the chat command modal which slash-command result to render, or null to close it. */
-export type CommandModalPayload = {
-  kind: CommandModalKind;
-  data: HelpCommandData | ModelCommandData | CostCommandData | StatusCommandData;
-};
+/** Tells the chat command modal which view to display. The model picker uses live chat data. */
+export type CommandModalPayload =
+  | { kind: 'models' }
+  | { kind: 'help'; data: HelpCommandData }
+  | { kind: 'cost'; data: CostCommandData }
+  | { kind: 'status'; data: StatusCommandData };
 
 //----------------- OPENCODE ATTACHMENT DELIVERY ------------
 
@@ -833,9 +823,6 @@ export type SlashCommand = {
   metadata?: Record<string, unknown>;
   [key: string]: unknown;
 };
-
-/** Discriminator naming which slash-command result the chat command modal is showing: 'help', 'models', 'cost' or 'status'. */
-type CommandModalKind = 'help' | 'models' | 'cost' | 'status';
 
 // ---------------------------
 

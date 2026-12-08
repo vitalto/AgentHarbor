@@ -22,8 +22,12 @@ import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shar
 import type {
   LLMProvider,
   ProviderModelActions,
-  ProviderModelOption,
-  ProviderModelsDefinition,CommandModalPayload,CostCommandData,HelpCommandData,ModelCommandData,StatusCommandData
+  ProviderModelsDefinition,
+  CommandModalPayload,
+  CostCommandData,
+  HelpCommandData,
+  SessionLastReply,
+  StatusCommandData,
 } from '@/shared/types';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
 import { getProviderDisplayName } from '@/shared/utils';
@@ -34,6 +38,8 @@ type CommandResultModalProps = {
   onClose: () => void;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   providerModelActions: ProviderModelActions;
+  providerModelsLoading: boolean;
+  lastReply: SessionLastReply;
   activeProvider: LLMProvider;
   activeProviderModel: string;
   currentSessionId: string | null;
@@ -231,50 +237,26 @@ function HelpContent({ data }: { data: HelpCommandData }) {
 }
 
 function ModelsContent({
-  data,
   providerModelCatalog,
   providerModelActions,
-  activeProvider,
-  activeProviderModel,
+  providerModelsLoading,
+  lastReply,
+  activeProvider: currentProvider,
+  activeProviderModel: currentModel,
   currentSessionId,
   onSelectProviderModel,
   activeProviderEffort,
   onSelectProviderEffort,
-}: {
-  data: ModelCommandData;
-  providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
-  providerModelActions: ProviderModelActions;
-  activeProvider: LLMProvider;
-  activeProviderModel: string;
-  currentSessionId: string | null;
-  onSelectProviderModel: CommandResultModalProps['onSelectProviderModel'];
-  activeProviderEffort: string;
-  onSelectProviderEffort: CommandResultModalProps['onSelectProviderEffort'];
-}) {
+}: Omit<CommandResultModalProps, 'payload' | 'onClose'>) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [changingModel, setChangingModel] = useState<string | null>(null);
   const [pendingSessionModel, setPendingSessionModel] = useState<string | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [managingModels, setManagingModels] = useState(false);
-  const currentProvider = (data?.current?.provider || activeProvider) as LLMProvider;
-  const currentModel = activeProvider === currentProvider
-    ? activeProviderModel
-    : pendingSessionModel ?? data?.current?.model ?? 'Unknown';
-  const providerLabel = data?.current?.providerLabel || getProviderDisplayName(currentProvider, currentProvider || 'Unknown');
+  const providerLabel = getProviderDisplayName(currentProvider, currentProvider);
   const liveDefinition = providerModelCatalog[currentProvider];
-  const availableOptions = useMemo<ProviderModelOption[]>(() => {
-    if (liveDefinition?.OPTIONS && liveDefinition.OPTIONS.length > 0) {
-      return liveDefinition.OPTIONS;
-    }
-
-    if (Array.isArray(data?.availableOptions) && data.availableOptions.length > 0) {
-      return data.availableOptions;
-    }
-
-    const availableModels = Array.isArray(data?.availableModels) ? data.availableModels : [];
-    return availableModels.map((model) => ({ value: model, label: model }));
-  }, [data, liveDefinition]);
+  const availableOptions = useMemo(() => liveDefinition?.OPTIONS ?? [], [liveDefinition]);
   const filteredOptions = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
@@ -292,8 +274,7 @@ function ModelsContent({
   const currentOption = availableOptions.find((option) => option.value === currentModel);
   const effortLevels = currentOption?.effort?.values.map((level) => level.value) ?? [];
   const [changingEffort, setChangingEffort] = useState<string | null>(null);
-  const lastReplyModel = data?.current?.answeringModel;
-  const lastReplyEffort = data?.current?.answeringEffort;
+  const { model: lastReplyModel, effort: lastReplyEffort } = lastReply;
 
   const handleSelectEffort = async (effort: string) => {
     setChangingEffort(effort);
@@ -469,8 +450,10 @@ function ModelsContent({
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-10 text-center text-sm text-muted-foreground">
-          No models match that search.
+        <div role="status" className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-10 text-center text-sm text-muted-foreground">
+          {providerModelsLoading && !liveDefinition
+            ? t('chat:providerSelection.loadingModels')
+            : t('chat:providerSelection.noModelsFound')}
         </div>
       )}
 
@@ -615,6 +598,8 @@ function CommandResultModal({
   onClose,
   providerModelCatalog,
   providerModelActions,
+  providerModelsLoading,
+  lastReply,
   activeProvider,
   activeProviderModel,
   currentSessionId,
@@ -701,12 +686,14 @@ function CommandResultModal({
         </div>
 
         <div className="settings-content-enter min-h-0 flex-1 overflow-hidden px-4 py-4 sm:px-6 sm:py-5">
-          {payload?.kind === 'help' && <HelpContent data={payload.data as HelpCommandData} />}
+          {payload?.kind === 'help' && <HelpContent data={payload.data} />}
           {payload?.kind === 'models' && (
             <ModelsContent
-              data={payload.data as ModelCommandData}
+              key={`${activeProvider}:${currentSessionId ?? ''}`}
               providerModelCatalog={providerModelCatalog}
               providerModelActions={providerModelActions}
+              providerModelsLoading={providerModelsLoading}
+              lastReply={lastReply}
               activeProvider={activeProvider}
               activeProviderModel={activeProviderModel}
               currentSessionId={currentSessionId}
@@ -715,8 +702,8 @@ function CommandResultModal({
               onSelectProviderEffort={onSelectProviderEffort}
             />
           )}
-          {payload?.kind === 'cost' && <CostContent data={payload.data as CostCommandData} />}
-          {payload?.kind === 'status' && <StatusContent data={payload.data as StatusCommandData} />}
+          {payload?.kind === 'cost' && <CostContent data={payload.data} />}
+          {payload?.kind === 'status' && <StatusContent data={payload.data} />}
         </div>
 
         <div className="flex shrink-0 flex-col gap-3 border-t border-border/70 bg-muted/20 px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">

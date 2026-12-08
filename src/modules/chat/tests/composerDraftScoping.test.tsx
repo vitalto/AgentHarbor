@@ -41,7 +41,10 @@ vi.mock('@/shared/api', () => {
       },
       providers: { skills: () => okJson({ data: { skills: [] } }) },
       assets: { uploadFiles: vi.fn(async () => ({ ok: true, json: async () => ({ attachments: [{ name: 'note.txt', path: 'stored-note.txt' }] }) })) },
-      commands: { list: () => okJson({ success: true, commands: [] }) },
+      commands: {
+        list: () => okJson({ builtIn: [{ name: '/models', namespace: 'builtin' }] }),
+        execute: vi.fn(() => new Promise<Response>(() => {})),
+      },
       getFiles: () => okJson([]),
       files: { search: () => okJson({ success: true, files: [] }) },
     },
@@ -78,6 +81,28 @@ beforeEach(() => {
   // The drafts store is a module-level singleton, so its in-memory copy
   // outlives localStorage.clear() and would leak one test's drafts into the next.
   resetChatDrafts();
+  vi.mocked(api.commands.execute).mockClear();
+});
+
+test('opening the model picker is immediate and preserves the compose draft', async () => {
+  const { result } = renderComposer({ id: 'session-a', provider: 'codex' });
+  await act(async () => result.current.setInput('My unsent message'));
+
+  act(() => result.current.showModelsModal());
+
+  assert.equal(result.current.commandModalPayload?.kind, 'models');
+  assert.equal(result.current.input, 'My unsent message');
+  assert.equal(vi.mocked(api.commands.execute).mock.calls.length, 0);
+});
+
+test('submitting /models opens the same picker without waiting for the server', async () => {
+  const { result } = renderComposer({ id: 'session-a', provider: 'codex' });
+  await act(async () => result.current.setInput('/models'));
+  await act(() => result.current.handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>));
+
+  assert.equal(result.current.commandModalPayload?.kind, 'models');
+  assert.equal(result.current.input, '');
+  assert.equal(vi.mocked(api.commands.execute).mock.calls.length, 0);
 });
 
 test('a draft is stored under the open session, not the project', async () => {

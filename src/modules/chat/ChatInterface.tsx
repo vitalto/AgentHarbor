@@ -34,6 +34,7 @@ import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState'
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { useSessionLastReply } from '@/modules/chat/hooks/useSessionLastReply';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import {
   useProcessingSessions,
@@ -314,6 +315,9 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
   });
+
+  const modelSessionId = currentSessionId || selectedSession?.id || null;
+  const lastReply = useSessionLastReply(provider, modelSessionId, isProcessing);
 
   // On reconnect, sync the persisted tail and re-subscribe for native
   // activity and live events that arrived while this socket was offline.
@@ -626,11 +630,10 @@ function ChatInterface({
           modelControl={(
             <ComposerModelButton
               provider={provider}
-              sessionId={currentSessionId || selectedSession?.id || null}
+              lastReply={lastReply}
               followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
               selectedModelLabel={providerModelCatalog[provider]?.OPTIONS.find((option) => option.value === currentProviderModel)?.label ?? currentProviderModel}
               selectedEffort={currentProviderEffort}
-              isLoading={isProcessing}
               onClick={showModelsModal}
             />
           )}
@@ -687,9 +690,11 @@ function ChatInterface({
         onClose={closeCommandModal}
         providerModelCatalog={providerModelCatalog}
         providerModelActions={providerModelActions}
+        providerModelsLoading={providerModelsLoading}
+        lastReply={lastReply}
         activeProvider={provider}
         activeProviderModel={currentProviderModel}
-        currentSessionId={currentSessionId || selectedSession?.id || null}
+        currentSessionId={modelSessionId}
         onSelectProviderModel={selectProviderModel}
         activeProviderEffort={currentProviderEffort}
         onSelectProviderEffort={selectProviderEffort}

@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/shared/api';
 import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { OpenCodeAttachmentAttempt, AgentQuestion, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, QueuedDraft, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { OpenCodeAttachmentAttempt, AgentQuestion, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, QueuedDraft, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { isImageAttachmentDescriptor } from '@common/chatAttachmentKind';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import {
@@ -372,13 +372,6 @@ export function useChatComposerState({
           });
           break;
 
-        case 'models':
-          setCommandModalPayload({
-            kind: 'models',
-            data: (data || {}) as ModelCommandData,
-          });
-          break;
-
         case 'cost': {
           setCommandModalPayload({
             kind: 'cost',
@@ -458,9 +451,22 @@ export function useChatComposerState({
     }, 0);
   }, [addMessage]);
 
+  const showModelsModal = useCallback(() => {
+    setCommandModalPayload({ kind: 'models' });
+  }, []);
+
   const executeCommand = useCallback(
     async (command: SlashCommand, rawInput?: string, options?: { preserveInput?: boolean }) => {
       if (!command || !selectedProject) {
+        return;
+      }
+
+      if (command.name === '/models') {
+        showModelsModal();
+        if (!options?.preserveInput) {
+          setInput('');
+          inputValueRef.current = '';
+        }
         return;
       }
 
@@ -529,6 +535,8 @@ export function useChatComposerState({
       selectedProject,
       selectedSession?.id,
       addMessage,
+      setInput,
+      showModelsModal,
       tokenBudget,
     ],
   );
@@ -542,19 +550,6 @@ export function useChatComposerState({
         metadata: { type: 'builtin' },
       } as SlashCommand,
       '/cost',
-      { preserveInput: true },
-    );
-  }, [executeCommand]);
-
-  const showModelsModal = useCallback(() => {
-    executeCommand(
-      {
-        name: '/models',
-        description: 'Choose the model and reasoning effort',
-        namespace: 'builtin',
-        metadata: { type: 'builtin' },
-      } as SlashCommand,
-      '/models',
       { preserveInput: true },
     );
   }, [executeCommand]);
@@ -825,13 +820,8 @@ export function useChatComposerState({
           : firstSpace > 0 ? commandInput.slice(0, firstSpace) : commandInput;
         const matchedCommand =
           slashCommands.find((cmd: SlashCommand) => cmd.name === commandName) ||
-          (commandName === '/help'
-            ? ({
-                name: '/help',
-                description: 'Show available commands',
-                namespace: 'builtin',
-                metadata: { type: 'builtin' },
-              } as SlashCommand)
+          (commandName === '/help' || commandName === '/models'
+            ? ({ name: commandName, namespace: 'builtin', type: 'built-in' } as const)
             : undefined);
         if (matchedCommand && matchedCommand.type !== 'skill') {
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);

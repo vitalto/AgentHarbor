@@ -1,25 +1,19 @@
-import { memo, useEffect, useState } from 'react';
+import { memo } from 'react';
 import { CpuIcon } from 'lucide-react';
 
-import { api } from '@/shared/api';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { formatAnsweringModelLabel } from '@/modules/chat/utils/modelLabel';
-import type { LLMProvider } from '@/shared/types';
-
-type LastReply = { model: string | null; effort: string | null };
+import type { LLMProvider, SessionLastReply } from '@/shared/types';
 
 type ComposerModelButtonProps = {
   provider: LLMProvider;
-  sessionId: string | null;
+  lastReply: SessionLastReply;
   /** The model choice is the catalog default, which leaves the pick to Claude. */
   followsClaudeModel: boolean;
   selectedModelLabel: string;
   selectedEffort: string;
-  isLoading: boolean;
   onClick: () => void;
 };
-
-const NO_REPLY: LastReply = { model: null, effort: null };
 
 /**
  * Rendered by chat's ChatComposer: the model and effort the next message goes
@@ -29,41 +23,12 @@ const NO_REPLY: LastReply = { model: null, effort: null };
  */
 function ComposerModelButton({
   provider,
-  sessionId,
+  lastReply,
   followsClaudeModel,
   selectedModelLabel,
   selectedEffort,
-  isLoading,
   onClick,
 }: ComposerModelButtonProps) {
-  const [loadedReply, setLoadedReply] = useState<{ sessionId: string; reply: LastReply } | null>(null);
-  // A reply loaded for the previous session must not label this one while its own loads.
-  const lastReply = sessionId && loadedReply?.sessionId === sessionId ? loadedReply.reply : NO_REPLY;
-
-  // Re-read once a turn ends: that reply is the newest evidence of what ran.
-  useEffect(() => {
-    if (!sessionId || isLoading) {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      let reply = NO_REPLY;
-      try {
-        const response = await api.providers.sessionLastReply(provider, sessionId);
-        const body = (await response.json()) as { success?: boolean; data?: LastReply };
-        reply = body.success && body.data ? body.data : NO_REPLY;
-      } catch {
-        // The button then shows the selection alone.
-      }
-      if (!cancelled) {
-        setLoadedReply({ sessionId, reply });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [provider, sessionId, isLoading]);
-
   const followsClaudeEffort = selectedEffort === DEFAULT_EFFORT_VALUE;
   const modelText = followsClaudeModel && provider !== 'opencode'
     ? formatAnsweringModelLabel(lastReply.model ?? undefined) ?? selectedModelLabel

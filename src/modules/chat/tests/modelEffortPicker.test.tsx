@@ -6,7 +6,8 @@ import { test, vi } from 'vitest';
 import '@/modules/i18n';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 import ComposerModelButton from '@/modules/chat/composer/ComposerModelButton';
-import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types';
+import { useSessionLastReply } from '@/modules/chat/hooks/useSessionLastReply';
+import type { LLMProvider, ProviderModelsDefinition, SessionLastReply } from '@/shared/types';
 
 const okJson = (data: unknown) => Promise.resolve({ ok: true, json: async () => data });
 
@@ -40,32 +41,35 @@ const NO_MODEL_ACTIONS = {
   remove: async () => undefined,
 };
 
-const renderModelsModal = (onSelectProviderEffort = vi.fn(async (_p: LLMProvider, effort: string) => ({
+const mockSelectEffort = () => vi.fn(async (_provider: LLMProvider, effort: string) => ({
   scope: 'session' as const,
   effort,
-}))) => {
-  render(
-    <CommandResultModal
-      payload={{
-        kind: 'models',
-        data: { current: { provider: 'claude', model: 'opus', answeringModel: 'claude-opus-5-5', answeringEffort: 'high' } },
-      }}
-      onClose={() => undefined}
-      providerModelCatalog={CATALOG}
-      providerModelActions={NO_MODEL_ACTIONS}
-      activeProvider="claude"
-      activeProviderModel="opus"
-      currentSessionId="session-1"
-      onSelectProviderModel={async (_provider, model) => ({ scope: 'session', model })}
-      activeProviderEffort="default"
-      onSelectProviderEffort={onSelectProviderEffort}
-    />,
-  );
-  return onSelectProviderEffort;
-};
+}));
+
+const modelsModal = (
+  onSelectProviderEffort = mockSelectEffort(),
+  providerModelCatalog = CATALOG,
+  lastReply: SessionLastReply = { model: 'claude-opus-5-5', effort: 'high' },
+  providerModelsLoading = false,
+) => (
+  <CommandResultModal
+    payload={{ kind: 'models' }}
+    onClose={() => undefined}
+    providerModelCatalog={providerModelCatalog}
+    providerModelActions={NO_MODEL_ACTIONS}
+    providerModelsLoading={providerModelsLoading}
+    lastReply={lastReply}
+    activeProvider="claude"
+    activeProviderModel="opus"
+    currentSessionId="session-1"
+    onSelectProviderModel={async (_provider, model) => ({ scope: 'session', model })}
+    activeProviderEffort="default"
+    onSelectProviderEffort={onSelectProviderEffort}
+  />
+);
 
 test('a built-in model card names the model once; a custom one also shows its ID', () => {
-  renderModelsModal();
+  render(modelsModal());
 
   const opusCard = screen.getByRole('button', { name: 'Select model opus' });
   assert.equal(within(opusCard).queryByText('opus'), null);
@@ -74,7 +78,8 @@ test('a built-in model card names the model once; a custom one also shows its ID
 });
 
 test('the models dialog offers the current model\'s effort levels and says what the last reply ran at', async () => {
-  const onSelectProviderEffort = renderModelsModal();
+  const onSelectProviderEffort = mockSelectEffort();
+  render(modelsModal(onSelectProviderEffort));
 
   const picker = screen.getByTestId('effort-picker');
   const levels = within(picker).getAllByRole('button').map((button) => button.textContent);
@@ -88,16 +93,47 @@ test('the models dialog offers the current model\'s effort levels and says what 
   assert.deepEqual(onSelectProviderEffort.mock.calls[0], ['claude', 'max', 'session-1']);
 });
 
+test('the open dialog shows models as the catalog arrives and adds reply details independently', () => {
+  const selectEffort = mockSelectEffort();
+  const noReply = { model: null, effort: null };
+  const view = render(modelsModal(selectEffort, {}, noReply, true));
+  assert.ok(screen.getByRole('dialog'));
+  assert.match(screen.getByRole('status').textContent ?? '', /Loading models/);
+
+  view.rerender(modelsModal(selectEffort, CATALOG, noReply));
+  assert.ok(screen.getByRole('button', { name: 'Select model opus' }));
+  assert.equal(screen.queryByText(/Last reply by/), null);
+
+  view.rerender(modelsModal(selectEffort));
+  assert.ok(screen.getByText(/Last reply by/));
+});
+
+function ModelButton({ provider, followsClaudeModel, selectedModelLabel, selectedEffort }: {
+  provider: LLMProvider;
+  followsClaudeModel: boolean;
+  selectedModelLabel: string;
+  selectedEffort: string;
+}) {
+  const lastReply = useSessionLastReply(provider, 'session-1', false);
+  return (
+    <ComposerModelButton
+      provider={provider}
+      lastReply={lastReply}
+      followsClaudeModel={followsClaudeModel}
+      selectedModelLabel={selectedModelLabel}
+      selectedEffort={selectedEffort}
+      onClick={() => undefined}
+    />
+  );
+}
+
 test('on Claude\'s own settings the composer button shows what the last reply ran with', async () => {
   render(
-    <ComposerModelButton
+    <ModelButton
       provider="claude"
-      sessionId="session-1"
       followsClaudeModel
       selectedModelLabel="Default (recommended)"
       selectedEffort="default"
-      isLoading={false}
-      onClick={() => undefined}
     />,
   );
 
@@ -107,14 +143,11 @@ test('on Claude\'s own settings the composer button shows what the last reply ra
 
 test('an explicit choice is shown as chosen, ahead of the last reply', async () => {
   render(
-    <ComposerModelButton
+    <ModelButton
       provider="claude"
-      sessionId="session-1"
       followsClaudeModel={false}
       selectedModelLabel="Sonnet"
       selectedEffort="low"
-      isLoading={false}
-      onClick={() => undefined}
     />,
   );
 
@@ -124,8 +157,7 @@ test('an explicit choice is shown as chosen, ahead of the last reply', async () 
 });
 
 test('OpenCode shows its newly selected project default even when the previous reply used another model and variant', async () => {
-  render(<ComposerModelButton provider="opencode" sessionId="session-1" followsClaudeModel selectedModelLabel="Harbor First"
-    selectedEffort="default" isLoading={false} onClick={() => undefined} />);
+  render(<ModelButton provider="opencode" followsClaudeModel selectedModelLabel="Harbor First" selectedEffort="default" />);
   const button = screen.getByTestId('composer-model-button');
   await waitFor(() => assert.match(button.title, /Last reply:/));
   assert.equal(button.textContent, 'Harbor First');
