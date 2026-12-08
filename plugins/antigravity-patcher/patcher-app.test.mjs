@@ -71,6 +71,12 @@ test('requests serialize instead of running concurrently', async () => {
   assert.equal(maxActive, 1);
 });
 
+test('a status timeout is reported as an error payload', async () => {
+  const { app } = makeApp({ run: async () => ({ code: null, output: '', timedOut: true }) });
+  const { payload } = await app.handle({ method: 'GET', path: '/state' });
+  assert.match(payload.error, /timed out/i);
+});
+
 test('timeout is reported as an error payload, not an exception', async () => {
   const { app } = makeApp({ run: async () => ({ code: null, output: '', timedOut: true }) });
   const { payload } = await app.handle({ method: 'POST', path: '/action', body: { action: 'patch' } });

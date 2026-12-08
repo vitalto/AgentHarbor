@@ -115,6 +115,16 @@ export function createPatcherApp({
     if (route === '/state' && method === 'GET') {
       const context = await resolveContext();
       const result = await runStatus(context);
+      if (result?.timedOut) {
+        return {
+          status: 200,
+          payload: {
+            error: `Status check timed out after ${Math.round(COMMAND_TIMEOUT_MS / 1000)} s`,
+            timedOut: true,
+            output: result.output,
+          },
+        };
+      }
       return {
         status: 200,
         payload: {

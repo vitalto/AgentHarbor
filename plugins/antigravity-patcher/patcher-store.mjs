@@ -8,6 +8,7 @@ const ANSI_ESCAPE = /\x1b\[[0-9;]*m/g;
 
 export const MAX_OUTPUT_BYTES = 8 * 1024;
 export const COMMAND_TIMEOUT_MS = 120_000;
+export const DOWNLOAD_TIMEOUT_MS = 20_000;
 export const SCRIPT_FILENAME = 'manager.py';
 export const SCRIPT_URL = 'https://raw.githubusercontent.com/QNIX-Dev/eligibility-antigravity-patcher/main/manager.py';
 
@@ -97,8 +98,17 @@ function scriptPath(dir) {
   return path.join(dir, SCRIPT_FILENAME);
 }
 
-export async function downloadScript({ dir, fetchImpl = fetch }) {
-  const response = await fetchImpl(SCRIPT_URL);
+export async function downloadScript({ dir, fetchImpl = fetch, timeoutMs = DOWNLOAD_TIMEOUT_MS }) {
+  let response;
+  try {
+    response = await fetchImpl(SCRIPT_URL, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    const reason = error?.cause?.message ?? error?.cause?.code ?? error?.message ?? String(error);
+    throw new Error(timedOut
+      ? `manager.py download timed out after ${Math.round(timeoutMs / 1000)} s`
+      : `manager.py download failed: ${reason}`);
+  }
   if (!response.ok) throw new Error(`manager.py download failed (${response.status})`);
   const text = await response.text();
   await fs.promises.mkdir(dir, { recursive: true });

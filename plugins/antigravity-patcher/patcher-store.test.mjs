@@ -9,6 +9,7 @@ import {
   buildManagerArgs,
   capOutput,
   defaultAgyCandidates,
+  downloadScript,
   ensureScript,
   findAgyPath,
   parseStatus,
@@ -94,6 +95,35 @@ test('reports a failed download with the HTTP status', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
   const fetchImpl = async () => ({ ok: false, status: 503, text: async () => '' });
   await assert.rejects(() => ensureScript({ dir, fetchImpl }), /download failed \(503\)/i);
+});
+
+test('reports the underlying network cause when the download fetch fails', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  const fetchImpl = async () => {
+    const error = new Error('fetch failed');
+    error.cause = new Error('getaddrinfo ENOTFOUND raw.githubusercontent.com');
+    throw error;
+  };
+  await assert.rejects(() => ensureScript({ dir, fetchImpl }), /ENOTFOUND raw\.githubusercontent\.com/);
+});
+
+test('aborts a stalled download at the timeout', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  const fetchImpl = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError')));
+  });
+  await assert.rejects(() => downloadScript({ dir, fetchImpl, timeoutMs: 50 }), /timed out/i);
+});
+
+test('passes an abort signal to the download fetch', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  let signal = null;
+  const fetchImpl = async (_url, init) => {
+    signal = init?.signal ?? null;
+    return { ok: true, text: async () => 'print(1)\n' };
+  };
+  await ensureScript({ dir, fetchImpl });
+  assert.ok(signal instanceof AbortSignal);
 });
 
 test('round-trips settings and writes owner-only config', () => {
