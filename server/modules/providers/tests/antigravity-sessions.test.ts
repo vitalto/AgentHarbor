@@ -42,7 +42,7 @@ function createSummaryDb(home: string) {
   db.prepare(`
     INSERT INTO conversation_summaries VALUES
       ('conv-main-1', 'Add Antigravity CLI', 'preview', 5, '2026-12-06 11:23:54+00:00', '["file:///D:/Develop/AgentHarbor"]', 'CASCADE_RUN_STATUS_IDLE', '', 0, 0, 0, '2026-12-06 11:23:18+00:00'),
-      ('conv-sub-1', 'Research backend', 'sub', 2, '2026-12-06 11:24:00+00:00', '["file:///D:/Develop/AgentHarbor"]', 'CASCADE_RUN_STATUS_RUNNING', 'conv-main-1', 1, 1, 0, '2026-12-06 11:23:30+00:00')
+      ('conv-sub-1', 'Research backend', 'sub', 2, '2026-12-06 11:24:00+00:00', '["file:///D:/Develop/AgentHarbor"]', 'CASCADE_RUN_STATUS_RUNNING', 'conv-main-1', 1, 1, 0, '0001-01-01 00:00:00+00:00')
   `).run();
   db.close();
 }
@@ -187,6 +187,7 @@ describe('Antigravity session store and history normalization', () => {
     assert.equal(full.messages[0].content, 'Check package.json');
     assert.equal(full.messages[2].toolName, 'Read');
     assert.equal(full.messages[3].toolId, full.messages[2].toolId);
+    assert.equal(full.messages[3].content, '{"name":"agentharbor"}');
     assert.equal(full.messages[4].content, 'The package is agentharbor.');
 
     const empty = await provider.fetchHistory('conv-main-1', { providerSessionId: 'conv-main-1', limit: 0 });
@@ -202,5 +203,6 @@ describe('Antigravity session store and history normalization', () => {
     assert.equal(subagents.length, 1);
     assert.equal(subagents[0].agentId, 'conv-sub-1');
     assert.equal(subagents[0].running, true);
+    assert.equal(subagents[0].startedAt, '2026-12-06T11:24:00.000Z');
   });
 });

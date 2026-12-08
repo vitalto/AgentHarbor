@@ -109,13 +109,18 @@ function parseWorkspaceUrisField(
   return null;
 }
 
-function normalizeIsoTimestamp(value: unknown): string {
+function normalizeOptionalIsoTimestamp(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
-    return new Date(0).toISOString();
+    return '';
   }
   const normalized = value.trim().replace(' ', 'T');
   const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date(0).toISOString();
+  // Go zero-time ("0001-01-01 00:00:00+00:00") parses as a negative epoch; treat it as unset.
+  return Number.isFinite(parsed) && parsed > 0 ? new Date(parsed).toISOString() : '';
+}
+
+function normalizeIsoTimestamp(value: unknown): string {
+  return normalizeOptionalIsoTimestamp(value) || new Date(0).toISOString();
 }
 
 async function openAndQuerySnapshot<T>(
@@ -193,7 +198,7 @@ function mapSummaryRow(
     preview: typeof row.preview === 'string' ? row.preview : '',
     stepCount: Number(row.step_count ?? 0) || 0,
     lastModifiedTime: normalizeIsoTimestamp(row.last_modified_time),
-    lastUserInputTime: normalizeIsoTimestamp(row.last_user_input_time),
+    lastUserInputTime: normalizeOptionalIsoTimestamp(row.last_user_input_time),
     projectPath: parseWorkspaceUrisField(row.workspace_uris, pathConfig),
     status: typeof row.status === 'string' ? row.status : '',
     parentConversationId: typeof row.parent_conversation_id === 'string' ? row.parent_conversation_id : '',

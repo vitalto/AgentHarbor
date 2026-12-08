@@ -94,9 +94,13 @@ const parseWorkflowAgentId = (value: unknown): string => {
   return agentId;
 };
 
+const SUBAGENT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const parseSubagentId = (value: unknown): string => {
   const agentId = readPathParam(value, 'agentId');
-  return /^ses_[A-Za-z0-9]{1,64}$/.test(agentId) ? agentId : parseWorkflowAgentId(agentId);
+  return /^ses_[A-Za-z0-9]{1,64}$/.test(agentId) || SUBAGENT_UUID_PATTERN.test(agentId)
+    ? agentId
+    : parseWorkflowAgentId(agentId);
 };
 
 const BACKGROUND_TASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

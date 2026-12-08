@@ -182,6 +182,7 @@ function normalizeStepsToMessages(
         kind: 'tool_result',
         toolId,
         ...(matched?.toolName ? { toolName: matched.toolName } : {}),
+        content: output,
         toolResult: {
           content: output,
           isError,

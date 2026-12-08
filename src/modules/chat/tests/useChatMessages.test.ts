@@ -290,3 +290,23 @@ test('an updated event finds a call launched before this page loaded through its
   const [row] = normalizedToChatMessages([workflowCall, launchAck, killed]);
   assert.equal(row?.taskStatus?.status, 'stopped');
 });
+
+test('handles tool_result messages whose content is undefined without throwing', () => {
+  const toolUse = message('tool-use', {
+    provider: 'antigravity',
+    kind: 'tool_use',
+    toolId: 'agy-tool-1',
+    toolName: 'Read',
+    toolInput: { file_path: 'package.json' },
+  });
+  const toolResult = message('tool-result', {
+    provider: 'antigravity',
+    kind: 'tool_result',
+    toolId: 'agy-tool-1',
+    content: undefined,
+  });
+
+  const [row] = normalizedToChatMessages([toolUse, toolResult]);
+  assert.equal(row?.toolResult?.content, '');
+  assert.equal(row?.toolResult?.isError, false);
+});
