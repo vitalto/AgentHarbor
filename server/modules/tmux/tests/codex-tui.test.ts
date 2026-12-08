@@ -357,6 +357,62 @@ test('opening and closing the native queue never submits; an explicit answer is 
   assert.deepEqual(keys, ['S-Left', 'S-Right', 'S-Left', 'Down', 'Enter']);
 });
 
+const goalResumeLines = [
+  ' ~  \x1b[1mResume paused goal?\x1b[0m',
+  '■   \x1b[2mGoal: Verify the AgentHarbor goal\x1b[0m       f',
+  'so  \x1b[2mprompt on a disposable Codex session.\x1b[0m',
+  '\x1b[2m› \x1b[0mGo', '', '  › 1. Resume goal', '■   2. Leave paused', '', '    enter select · esc back', '', '',
+  '› Ask Codex to do anything', '', '  test default · ~\\AppData\\Local\\Temp\\ah-goal-', '  scratch',
+];
+
+test('Codex reads the paused Goal dialog above the inactive composer and wrapped status', () => {
+  const capture = { ...base, lines: goalResumeLines, cursorY: 8, cursorVisible: false };
+  const screen = parseCodexScreen(capture);
+  assert.equal(screen.activity, 'waiting');
+  assert.equal(screen.composer, false);
+  assert.equal(screen.dialog?.question, 'Resume paused goal?');
+  assert.deepEqual(screen.dialog.body, ['Goal: Verify the AgentHarbor goal prompt on a disposable Codex session.']);
+  assert.deepEqual(screen.dialog.options.map(({ label, selected }) => [label, selected]), [
+    ['Resume goal', true], ['Leave paused', false],
+  ]);
+  assert.ok(screen.dialog.codexQuestionId);
+  const draft = parseCodexScreen({ ...capture, cursorY: 12, cursorVisible: true,
+    lines: ['› Pasted output:', ...goalResumeLines] });
+  assert.equal(draft.dialog, null);
+});
+
+test('Codex only accepts an explicit Goal choice on the matching live dialog', async (t) => {
+  const nativeId = '00000000-0000-4000-8000-000000000001';
+  let lines = goalResumeLines;
+  const capture = () => ({ ...base, title: nativeId, cursorY: 8, cursorVisible: false, lines });
+  t.mock.method(sessionsDb, 'getSessionById', () => ({ provider: 'codex', provider_session_id: nativeId }));
+  t.mock.method(tmuxService, 'listPanes', async () => [{ paneId: '%1', windowName: 'codex-app', windowId: '@1', title: nativeId }]);
+  t.mock.method(tmuxService, 'readWindowOption', async () => '%1');
+  t.mock.method(tmuxService, 'inspectPane', async () => capture());
+  const keys: string[] = [];
+  let changeGoal = false;
+  const sent = t.mock.method(tmuxService, 'sendKeys', async (_pane: string, input: string[], _literal?: boolean, _title?: string) => {
+    keys.push(...input);
+    if (input[0] === 'Down') lines = lines.map((line) => line.replace('› 1.', '  1.').replace('  2.', '› 2.')
+      .replace('Verify the AgentHarbor goal', changeGoal ? 'Verify a different goal' : 'Verify the AgentHarbor goal'));
+    if (input[0] === 'Enter') lines = ['›'];
+  });
+  const monitor = createCodexTerminalMonitor(() => false);
+  const questionId = parseCodexScreen(capture()).dialog?.codexQuestionId;
+  assert.ok(questionId);
+  assert.equal(await monitor.focusQuestions('app', false), false);
+  assert.equal(await monitor.chooseOption('app', 1, 'stale'), false);
+  assert.deepEqual(keys, []);
+  assert.equal(await monitor.chooseOption('app', 1, questionId), true);
+  assert.equal(await monitor.chooseOption('app', 1, questionId), false);
+  assert.deepEqual(keys, ['Down', 'Enter']);
+  assert.ok(sent.mock.calls.every(({ arguments: args }) => args[3] === nativeId));
+  lines = goalResumeLines;
+  changeGoal = true;
+  assert.equal(await monitor.chooseOption('app', 1, questionId), false);
+  assert.deepEqual(keys, ['Down', 'Enter', 'Down']);
+});
+
 test('Codex folder access exposes the scope and answers the live selection in either direction', async (t) => {
   const trust = '1. Trust and continue';
   const back = '2. Back to Agent Command Center';

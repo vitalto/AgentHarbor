@@ -88,6 +88,7 @@ export function createCodexTerminalMonitor(isProcessing: (appId: string) => bool
       if (!owned || answering.has(appId)) return false;
       const { screen, providerSessionId } = await inspectCodexWindow(appId, owned.pane);
       if (!providerSessionId || providerSessionId !== owned.providerSessionId) return false;
+      if (screen.dialog?.codexGoalResume) return false;
       if (open && screen.dialog?.codexQuestionId) return true;
       if (open ? !screen.composer || !screen.pendingQuestionCount : !screen.dialog?.codexQuestionId) return false;
       await tmuxService.sendKeys(owned.pane.paneId, [open ? 'S-Left' : 'S-Right']);
@@ -104,17 +105,20 @@ export function createCodexTerminalMonitor(isProcessing: (appId: string) => bool
       if (!screen.dialog || !Number.isInteger(optionIndex) || !option || screen.dialog.codexQuestionId !== questionId) return false;
       if (questionId) {
         if (!providerSessionId || providerSessionId !== owned.providerSessionId || option.freeText || answering.has(appId)) return false;
+        const goalResume = screen.dialog.codexGoalResume;
+        const expectedTitle = goalResume ? screen.title : undefined;
         answering.add(appId);
         try {
           const moves = keysToReachOption(screen.dialog, optionIndex);
-          if (moves.length) await tmuxService.sendKeys(owned.pane.paneId, moves);
+          if (moves.length) await tmuxService.sendKeys(owned.pane.paneId, moves, false, expectedTitle);
           const deadline = Date.now() + 1500;
           do {
             const current = await inspectCodexWindow(appId, owned.pane);
             const dialog = current.screen.dialog;
-            if (current.providerSessionId !== providerSessionId || !dialog?.codexQuestionId || dialog.question !== screen.dialog.question) return false;
+            if (current.providerSessionId !== providerSessionId || !dialog?.codexQuestionId || dialog.question !== screen.dialog.question
+              || (goalResume && dialog.codexQuestionId !== questionId)) return false;
             if (dialog.options.some((choice) => choice.selected && choice.label === option.label)) {
-              await tmuxService.sendKeys(owned.pane.paneId, ['Enter']);
+              await tmuxService.sendKeys(owned.pane.paneId, ['Enter'], false, expectedTitle);
               // Keep double taps out until the TUI has consumed this answer.
               do {
                 await delay(50);

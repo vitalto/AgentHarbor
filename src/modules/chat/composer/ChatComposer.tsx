@@ -233,7 +233,7 @@ export default function ChatComposer({
         </div>
       )}
 
-      {tuiPrompt?.codexQuestionId && !tuiPrompt.approvalExpiresAt && onCloseCodexQuestion ? (
+      {tuiPrompt?.codexQuestionId && !tuiPrompt.codexGoalResume && !tuiPrompt.approvalExpiresAt && onCloseCodexQuestion ? (
         <CodexQuestionPanel key={tuiPrompt.codexQuestionId} prompt={tuiPrompt} onChoose={onTuiChoose}
           onBack={onCloseCodexQuestion} onOpenTerminal={onOpenTerminal} />
       ) : tuiPrompt && (

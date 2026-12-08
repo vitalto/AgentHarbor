@@ -37,6 +37,42 @@ function readFolderAccessPrompt(lines: string[]): TuiPrompt | null {
     preview: [], questionTabs: false, safeguardPause: false, unreadable: false };
 }
 
+function readGoalResumePrompt(lines: string[], styledLines: string[]): TuiPrompt | null {
+  const question = 'Resume paused goal?';
+  const footer = lines.map((line) => /^\s*enter select\s*·\s*esc back$/i.test(line)).lastIndexOf(true);
+  // The centered overlay leaves the inactive composer and status bar visible below its own hint.
+  if (footer < 0 || lines.slice(footer + 1).filter(Boolean).length > 4) return null;
+  const styledTitle = '\x1b[1m' + question + '\x1b[0m';
+  const title = lines.slice(0, footer).map((line, index) => line.trim() === question
+    || styledLines[index].includes(styledTitle)).lastIndexOf(true);
+  if (title < 0) return null;
+  const inset = lines[title].indexOf(question);
+  const menuRows = lines.slice(title + 1, footer);
+  const labels = ['Resume goal', 'Leave paused'];
+  const choices = menuRows.flatMap((line, index) => {
+    const match = /^([12])\.\s+(Resume goal|Leave paused)(?=\s|$)/u.exec(line.slice(inset));
+    const selected = inset >= 2 && line.slice(inset - 2, inset) === '› ';
+    return match ? [{ row: title + 1 + index, number: Number(match[1]), label: match[2], selected }] : [];
+  });
+  if (choices.length !== labels.length || !choices.every((choice, index) => choice.number === index + 1
+    && choice.label === labels[index]) || choices.filter((choice) => choice.selected).length !== 1) {
+    return unreadablePrompt(lines);
+  }
+
+  // Codex dims the objective. Read only those spans so text from behind the overlay cannot leak into the goal.
+  const objective = styledLines.slice(title + 1, choices[0].row).flatMap((line) =>
+    [...line.matchAll(/\x1b\[(?:0;)?2m([^\x1b]+)/g)]
+      .filter((match) => line.slice(0, match.index).replace(sgr, '').length === inset)
+      .map((match) => match[1].trim())).join(' ');
+  const goal = objective.startsWith('Goal:') ? objective : '';
+  const codexQuestionId = createHash('sha256').update(JSON.stringify([question, goal.replace(/\s+/g, ' ')])).digest('hex');
+  const options = choices.map(({ label, selected }) => ({
+    label, selected, detail: null, checked: null, freeText: false, confirmsSelection: false,
+  }));
+  return { codexQuestionId, codexGoalResume: true, question, body: goal ? [goal] : [], options,
+    preview: [], questionTabs: false, safeguardPause: false, unreadable: false };
+}
+
 function readComposerStatus(lines: string[], prompt: number) {
   // The follow-up queue sits between the live status and the composer and can span any number of rows.
   let row = prompt - 1;
@@ -99,9 +135,10 @@ export function parseCodexScreen(capture: PaneCapture) {
   const footer = footerRows.filter((line) => line.trim()).slice(-5);
   const bottom = footer.slice(-2).join(' ');
   const questionDrawer = readQuestionDrawer(lines, bottom);
+  const goalResume = capture.cursorVisible ? null : readGoalResumePrompt(lines, capture.lines);
   // The command approval can draw two status rows below the confirmation hint.
   const approval = /^ +Press\s+enter\s+to\s+confirm\s+or\s+esc\s+to\s+cancel$/im.test(footer.join('\n'));
-  const menu = Boolean(questionDrawer) || approval
+  const menu = Boolean(questionDrawer || goalResume) || approval
     || /(?:enter|return) (?:to )?(?:select|confirm|continue|submit)|esc (?:to )?(?:cancel|go back|skip|dismiss)/i.test(bottom);
   const composer = capture.cursorVisible && prompt >= 0 && !menu;
   const placeholder = composer && /^(?:\x1b\[[\d;:]*m)*[›»](?:\x1b\[[\d;:]*m)*\s+\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m/u.test(capture.lines[prompt]);
@@ -117,7 +154,7 @@ export function parseCodexScreen(capture: PaneCapture) {
       interruptHintRow: lines.findIndex((line) => /esc to interrupt/i.test(line)),
     },
     backgroundTerminalCount: composer ? readCodexBackgroundTerminalCount(lines, prompt) : 0,
-    dialog: questionDrawer ?? (menu ? readFolderAccessPrompt(lines) ?? unreadablePrompt(lines) : null),
+    dialog: questionDrawer ?? goalResume ?? (menu ? readFolderAccessPrompt(lines) ?? unreadablePrompt(lines) : null),
     output: working ? lines.slice(0, prompt).filter((line) => line.trim()).slice(-14) : [],
     input: composer ? lines.slice(prompt, capture.cursorY + 1).join('\n') : '',
     activity: menu ? 'waiting' as const : working ? 'working' as const : empty ? 'idle' as const : 'unknown' as const,

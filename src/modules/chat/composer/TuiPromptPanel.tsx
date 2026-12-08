@@ -254,7 +254,7 @@ export default function TuiPromptPanel({ prompt, autoAnswerAt, onChoose, onCance
             </button>
           </>
         )}
-        {prompt.approvalExpiresAt ? null : prompt.openCodeDialogId ? onOpenTerminal && (
+        {prompt.approvalExpiresAt || prompt.codexGoalResume ? null : prompt.openCodeDialogId ? onOpenTerminal && (
           <button type="button" onClick={onOpenTerminal} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Open Shell</button>
         ) : (
           <button type="button" onClick={onCancel} className="ml-auto text-xs text-muted-foreground hover:text-foreground">Cancel (Esc)</button>

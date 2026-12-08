@@ -12,8 +12,10 @@ export type TuiPromptOption = {
 };
 
 export type TuiPrompt = {
-  /** The live Codex drawer snapshot to match before submitting its selected answer. */
+  /** The live Codex prompt snapshot to match before submitting its selected answer. */
   codexQuestionId?: string;
+  /** The decision shown while opening a Codex session with a paused Goal. */
+  codexGoalResume?: true;
   /** Server-side expiration for an outstanding Codex permission hook. */
   approvalExpiresAt?: number;
   /** Echoed with a choice so only this native OpenCode dialog can receive it. */
