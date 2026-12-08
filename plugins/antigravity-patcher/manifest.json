@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-patcher",
+  "displayName": "Antigravity Patcher",
+  "version": "0.1.0",
+  "description": "Patch the Antigravity CLI eligibility gate, using a copy of agy-manager downloaded from GitHub.",
+  "author": "vitalto",
+  "icon": "icon.svg",
+  "type": "module",
+  "slot": "app",
+  "entry": "index.js",
+  "server": "server.mjs"
+}
