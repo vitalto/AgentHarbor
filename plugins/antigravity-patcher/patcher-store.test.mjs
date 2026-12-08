@@ -5,9 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  agyFromWhereOutput,
   buildManagerArgs,
   capOutput,
+  defaultAgyCandidates,
   ensureScript,
+  findAgyPath,
   parseStatus,
   readConfig,
   runCommand,
@@ -99,4 +102,30 @@ test('round-trips settings and writes owner-only config', () => {
   assert.deepEqual(readConfig(configPath), { agyPath: '', pythonPath: '' });
   writeConfig(configPath, { agyPath: ' C:\\x\\agy.exe ', pythonPath: '' });
   assert.deepEqual(readConfig(configPath), { agyPath: 'C:\\x\\agy.exe', pythonPath: '' });
+});
+
+test('reads the first path from where output', () => {
+  assert.equal(agyFromWhereOutput('C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe\r\n'), 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe');
+  assert.equal(agyFromWhereOutput('INFO: Could not find files\n'), null);
+});
+
+test('offers Windows and WSL fallback candidates', () => {
+  assert.deepEqual(
+    defaultAgyCandidates({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } }),
+    ['C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'],
+  );
+  assert.deepEqual(
+    defaultAgyCandidates({ platform: 'linux', env: {}, userNames: ['me', 'you'] }),
+    ['/mnt/c/Users/me/AppData/Local/agy/bin/agy.exe', '/mnt/c/Users/you/AppData/Local/agy/bin/agy.exe'],
+  );
+});
+
+test('falls back to a standard install path when where fails', async () => {
+  const found = await findAgyPath({
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+    run: async () => ({ code: 1, output: 'not found' }),
+    existsSync: (p) => p.endsWith('agy.exe'),
+  });
+  assert.equal(found, 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe');
 });

@@ -137,3 +137,47 @@ export function writeConfig(configPath, input) {
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   return config;
 }
+
+export function agyFromWhereOutput(output) {
+  const lines = String(output ?? '').split(/\r?\n/).map((line) => line.trim());
+  return lines.find((line) => /agy(\.exe)?$/i.test(line) && !/^INFO:/i.test(line)) ?? null;
+}
+
+export function defaultAgyCandidates({ platform, env, userNames = [] }) {
+  if (platform === 'win32') {
+    return env?.LOCALAPPDATA
+      ? [path.join(env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')]
+      : [];
+  }
+  if (platform === 'linux') {
+    return userNames.map((name) => `/mnt/c/Users/${name}/AppData/Local/agy/bin/agy.exe`);
+  }
+  return [];
+}
+
+export async function findAgyPath({
+  platform,
+  env,
+  userNames = [],
+  existsSync = fs.existsSync,
+  run,
+}) {
+  const command = platform === 'linux' ? 'cmd.exe' : 'where';
+  const args = platform === 'linux' ? ['/c', 'where', 'agy.exe'] : ['agy.exe'];
+  let candidate = null;
+  try {
+    const result = await run(command, args);
+    if (result?.code === 0) candidate = agyFromWhereOutput(result.output);
+  } catch {
+    candidate = null;
+  }
+
+  const exists = (value) => {
+    if (!value) return false;
+    const local = platform === 'linux' ? toWslPath(value) : value;
+    return Boolean(local) && existsSync(local);
+  };
+
+  if (exists(candidate)) return candidate;
+  return defaultAgyCandidates({ platform, env, userNames }).find(exists) ?? null;
+}
