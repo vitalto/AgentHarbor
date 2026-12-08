@@ -120,7 +120,7 @@ PATHS
       workspacePath,
     });
 
-    assert.deepEqual(globalResult.map(entry => entry.provider).sort(), ['claude', 'codex', 'opencode']);
+    assert.deepEqual(globalResult.map(entry => entry.provider).sort(), ['antigravity', 'claude', 'codex', 'opencode']);
     const codexConfig = await fs.readFile(path.join(workspacePath, '.codex', 'config.toml'), 'utf8');
     assert.match(codexConfig, /global-http/);
     assert.ok(globalResult.every((entry) => entry.created === (entry.provider !== 'opencode' || process.platform !== 'win32')));

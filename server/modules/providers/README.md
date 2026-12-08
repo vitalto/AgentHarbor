@@ -39,11 +39,16 @@ The services that consume them are:
 Live execution is consumed through `providerRuntimeService`, which resolves the
 provider-owned runtime through the same `providerRegistry` as every other facet.
 
-The registered providers are `claude`, `codex` and `opencode`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
+The registered providers are `claude`, `codex`, `opencode`, and `antigravity`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
 
 OpenCode chat launches the actual v2 TUI in tmux. An observer in that pane reports the
 native route, accepted input and live state. Chat and Shell use the same pane. Its
 session adapter reads the native SQLite database, including WAL, in read-only mode.
+
+Antigravity chat launches `agy` in tmux with a session-only `--settings` file whose `title`
+command (`bin/agentharbor-antigravity-telemetry.mjs`) records live state telemetry per pane
+without modifying `~/.gemini/antigravity-cli/settings.json`. History and indexing read
+`conversation_summaries.db` (read-only) and `brain/<id>/.system_generated/logs/transcript_full.jsonl`.
 
 Provider ids in the original upstream contract were:
 

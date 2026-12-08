@@ -610,7 +610,7 @@ function ChatInterface({
           onTuiKey={pressTuiKey}
           onTuiQuestionStep={switchTuiQuestion}
           hasLiveWindow={hasLiveWindow}
-          permissionModeControl={viewedSessionId && (provider === 'opencode' || provider === 'claude' && hasLiveWindow)
+          permissionModeControl={viewedSessionId && (provider === 'opencode' || (provider === 'claude' || provider === 'antigravity') && hasLiveWindow)
             ? <PermissionModePicker key={viewedSessionId} isActive={provider !== 'opencode' || isActive} provider={provider} sessionId={viewedSessionId} onApplied={provider === 'opencode' ? refreshSelection : undefined} />
             : provider === 'opencode' && availablePermissionModes.length > 1
               ? <select aria-label="OpenCode agent" className="rounded border border-border bg-background px-1 py-0.5 text-xs" value={permissionMode}

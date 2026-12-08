@@ -24,3 +24,6 @@ export { createOpenCodeLifecycle } from './list/opencode/opencode-lifecycle.serv
 
 // Application and WebSocket gateways share this owned OpenCode Terminal and its receipt identity.
 export { openCodeTerminal, openCodeInputDigest } from './list/opencode/opencode-runtime.provider.js';
+
+// Used by server/index.ts and chat-websocket.service.ts to observe and steer live Antigravity panes.
+export { antigravityMonitor, steerAntigravityTurn } from './list/antigravity/antigravity-runtime.provider.js';

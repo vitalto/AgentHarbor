@@ -9,7 +9,7 @@ import { openCodeSynchronizer } from '@/modules/providers/list/opencode/opencode
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
-import { getClaudeConfigDir, getCodexHome } from '@/shared/utils.js';
+import { getAntigravityHome, getClaudeConfigDir, getCodexHome } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -25,6 +25,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   {
     provider: 'claude',
     rootPath: path.join(getClaudeConfigDir(), 'projects'),
+  },
+  {
+    provider: 'antigravity',
+    rootPath: path.join(getAntigravityHome(), 'brain'),
   },
 ];
 

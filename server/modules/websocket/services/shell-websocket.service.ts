@@ -8,8 +8,10 @@ import { WebSocket, type RawData } from 'ws';
 import { openCodeTerminal } from '@/modules/providers/index.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import {
+  ensureAntigravityWindow,
   getCodexCliConfig,
   ensureCodexWindow,
+  resolveAntigravityLogin,
   resolveOpenCodeLogin,
   getAgentConfig,
   startAgentWindow,
@@ -52,6 +54,7 @@ const defaultTmuxGateway: ShellTmuxGateway = {
   ensureAgentWindow: (id) => {
     const provider = sessionsDb.getSessionById(id)?.provider;
     if (provider === 'opencode') return openCodeTerminal.ensure(id).then(holder => ({ pane: holder.pane, ownedPaneId: holder.pane.paneId }));
+    if (provider === 'antigravity') return ensureAntigravityWindow(id).then(live => ({ pane: live.pane, ownedPaneId: live.pane.paneId }));
     return provider === 'codex' ? ensureCodexWindow(id) : startAgentWindow(id);
   },
   hasSession: () => tmuxService.hasSession(),
@@ -153,6 +156,10 @@ async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, lo
     // A reconfigured CLI must not reuse a shell opened under the previous profile.
     const profileId = createHash('sha256').update(JSON.stringify([cwd, env])).digest('hex').slice(0, 16);
     name = `sh:login:codex:${profileId}`;
+  }
+  if (loginProvider === 'antigravity') {
+    const agyLogin = resolveAntigravityLogin();
+    name = `sh:login:antigravity:${agyLogin.profileId}`;
   }
   const pending = pendingShellWindows.get(name);
   if (pending) {

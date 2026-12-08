@@ -34,6 +34,43 @@ export { createCodexTerminalMonitor } from '@/modules/tmux/codex-terminal-monito
 export { readCodexScreen, typeCodexInput } from '@/modules/tmux/codex-tui.js';
 export { readCodexTurnHook } from '@/modules/tmux/codex-turn-hook.js';
 export { getCodexCliConfig, sendCodexEscape } from '@/modules/tmux/codex-cli.js';
+export {
+  getAntigravityCliConfig,
+  getAntigravityTelemetryDir,
+  getAntigravityTelemetryPath,
+  pasteAntigravityText,
+  resolveAntigravityLogin,
+  sendAntigravityEscape,
+  sendAntigravityShiftTab,
+  writeAntigravitySessionSettings,
+} from '@/modules/tmux/antigravity-cli.js';
+export type { AntigravityCliConfig } from '@/modules/tmux/antigravity-cli.js';
+export {
+  deriveAntigravityActivity,
+  formatAntigravityPromptWithAttachments,
+  isWritingAntigravityInput,
+  listAntigravityTelemetrySnapshots,
+  mapAntigravityCycleModeToPermissionMode,
+  mapPermissionModeToAntigravityFlag,
+  parseAntigravityTuiPrompt,
+  readAntigravityTelemetry,
+  readAntigravityTelemetryTokenUsage,
+  typeAntigravityInput,
+} from '@/modules/tmux/antigravity-tui.js';
+export type { AntigravityActivity, AntigravityParsedPrompt, AntigravityTelemetrySnapshot } from '@/modules/tmux/antigravity-tui.js';
+export {
+  applyAntigravitySelection,
+  chooseAntigravityOption,
+  closeAntigravityWindow,
+  ensureAntigravityWindow,
+  findAntigravityWindow,
+  getAntigravityPermissionMode,
+  interruptAntigravityTurn,
+  listAntigravityLiveSessions,
+  sendAntigravityKeys,
+  setAntigravityPermissionMode,
+} from '@/modules/tmux/antigravity-windows.service.js';
+export type { AntigravityLiveWindow } from '@/modules/tmux/antigravity-windows.service.js';
 export { resolveOpenCodeLogin, resolveOpenCodeProfile } from '@/modules/tmux/opencode-cli.js';
 export type { OpenCodeProfile } from '@/modules/tmux/opencode-cli.js';
 export { runWindowsPowerShell } from '@/modules/tmux/windows-powershell.js';

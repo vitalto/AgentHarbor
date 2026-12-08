@@ -4,6 +4,15 @@ import { newestWrite } from '@/modules/tmux/agent-activity.js';
 import { getAgentConfig } from '@/modules/tmux/agent-config.js';
 import { isAwaitingApiErrorRetry } from '@/modules/tmux/api-error-retry.service.js';
 import { readClaudeProcesses, type ClaudeProcess } from '@/modules/tmux/claude-status.js';
+import {
+  closeAntigravityWindow,
+  listAntigravityLiveSessions,
+} from '@/modules/tmux/antigravity-windows.service.js';
+import {
+  deriveAntigravityActivity,
+  isWritingAntigravityInput,
+  readAntigravityTelemetry,
+} from '@/modules/tmux/antigravity-tui.js';
 import { isWritingCodexInput, readCodexScreen } from '@/modules/tmux/codex-tui.js';
 import { listCodexLiveThreads } from '@/modules/tmux/codex-windows.service.js';
 import { paneRegistry, type PaneSession } from '@/modules/tmux/pane-registry.service.js';
@@ -55,12 +64,14 @@ async function lastWriteOf(pane: PaneSession): Promise<number | null> {
 
 // A newly attached terminal can resume a thread whose last turn was days ago.
 let codexIdleSince = new Map<string, number>();
+let antigravityIdleSince = new Map<string, number>();
 
 /** Closes AgentHarbor terminal windows after the configured idle interval (0 disables). */
 export async function sweepIdleAgents(listCodexThreads = listCodexLiveThreads, isCodexRunActive: (providerSessionId: string) => boolean = () => false): Promise<string[]> {
   const idleLimitMs = getAgentConfig().idleCloseMinutes * 60_000;
   if (idleLimitMs <= 0) {
     codexIdleSince.clear();
+    antigravityIdleSince.clear();
     return [];
   }
   const [panes, processes] = await Promise.all([paneRegistry.refresh(), readClaudeProcesses()]);
@@ -105,6 +116,37 @@ export async function sweepIdleAgents(listCodexThreads = listCodexLiveThreads, i
     closed.push(pane.windowName);
   }
   codexIdleSince = nextIdleSince;
+
+  const nextAgyIdleSince = new Map<string, number>();
+  for (const live of await listAntigravityLiveSessions()) {
+    const runningSubagents = (live.telemetry?.subagents ?? []).some((s) => s.status === 'running');
+    const busyWork = live.activity !== 'idle'
+      || (live.telemetry?.task_count ?? 0) > 0
+      || (live.telemetry?.pending_input_count ?? 0) > 0
+      || runningSubagents
+      || isWritingAntigravityInput(live.pane.paneId);
+    if (busyWork) continue;
+    const key = `${live.pane.paneId}:${live.appSessionId}`;
+    const idleSince = Math.max(live.updatedAt, antigravityIdleSince.get(key) ?? Date.now());
+    nextAgyIdleSince.set(key, idleSince);
+    if (Date.now() - idleSince < idleLimitMs || await tmuxService.countViewers(live.pane.windowId) > 0) continue;
+    const fresh = await readAntigravityTelemetry(live.telemetryPath);
+    if (
+      deriveAntigravityActivity(fresh) !== 'idle'
+      || (fresh?.task_count ?? 0) > 0
+      || (fresh?.pending_input_count ?? 0) > 0
+      || (fresh?.subagents ?? []).some((s) => s.status === 'running')
+      || isWritingAntigravityInput(live.pane.paneId)
+    ) {
+      nextAgyIdleSince.delete(key);
+      continue;
+    }
+    if (await closeAntigravityWindow(live.appSessionId)) {
+      closed.push(live.pane.windowName);
+    }
+  }
+  antigravityIdleSince = nextAgyIdleSince;
+
   if (closed.length > 0) {
     console.log(`[AgentHarbor] closed idle agent windows: ${closed.join(', ')}`);
   }

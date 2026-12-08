@@ -5,9 +5,10 @@ import path from 'node:path';
 
 import { openCodeProfileFor } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
+import { readAntigravityTranscriptUsage, resolveAntigravityTranscriptPath } from '@/modules/providers/list/antigravity/antigravity-session-store.js';
 import { readCodexUsage } from '@/modules/providers/list/codex/codex-usage.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { toClaudePath } from '@/modules/tmux/index.js';
+import { findAntigravityWindow, readAntigravityTelemetry, readAntigravityTelemetryTokenUsage, toClaudePath } from '@/modules/tmux/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getClaudeConfigDir } from '@/shared/utils.js';
 
@@ -244,6 +245,39 @@ export function createProviderTokenUsageService(
           outputTokens: 0,
           breakdown: { input: 0, output: 0 },
         };
+      }
+
+      if (session.provider === 'antigravity') {
+        const live = await findAntigravityWindow(session.session_id).catch(() => null);
+        const telemetry = live ? (await readAntigravityTelemetry(live.telemetryPath) ?? live.telemetry) : null;
+        const liveUsage = readAntigravityTelemetryTokenUsage(telemetry);
+        if (liveUsage) {
+          return {
+            used: liveUsage.used,
+            total: liveUsage.total,
+            inputTokens: liveUsage.used,
+            outputTokens: Number(telemetry?.context_window?.total_output_tokens ?? 0) || 0,
+            breakdown: {
+              input: liveUsage.used,
+              output: Number(telemetry?.context_window?.total_output_tokens ?? 0) || 0,
+            },
+          };
+        }
+        const nativeId = session.provider_session_id ?? session.session_id;
+        const transcriptPath = session.jsonl_path || resolveAntigravityTranscriptPath(nativeId);
+        if (transcriptPath) {
+          const fromTranscript = await readAntigravityTranscriptUsage(transcriptPath).catch(() => null);
+          if (fromTranscript) {
+            return {
+              used: fromTranscript.used,
+              total: fromTranscript.total,
+              inputTokens: fromTranscript.used,
+              outputTokens: 0,
+              breakdown: { input: fromTranscript.used, output: 0 },
+            };
+          }
+        }
+        return { used: 0, total: 0, inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 } };
       }
 
       if (session.provider === 'opencode') {

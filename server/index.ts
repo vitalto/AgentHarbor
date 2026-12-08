@@ -11,6 +11,7 @@ import cors from 'cors';
 
 import { AppError, findApplicationRoot, getModuleDirectory, terminalTextStyles } from '@/shared/utils.js';
 import {
+    antigravityMonitor,
     closeSessionsWatcher,
     createOpenCodeLifecycle,
     openCodeTerminal,
@@ -18,15 +19,18 @@ import {
     providerRuntimeService,
     sessionsService,
     startBackgroundCommandReminders,
+    steerAntigravityTurn,
     steerCodexTurn,
     typePromptWithAttachments,
 } from '@/modules/providers/index.js';
 import {
+    chooseAntigravityOption,
     configureSessionMonitor,
     createCodexTerminalMonitor,
     findAgentWindow,
     getAgentConfig,
     loadStoredAgentSettings,
+    sendAntigravityKeys,
     startApiErrorRetries,
     startIdleReaper,
     writeHookSettings,
@@ -129,6 +133,7 @@ chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackg
 const codexMonitor = createCodexTerminalMonitor((id) => chatRunRegistry.isProcessing(id));
 const isOpenCodeSession = (id: string) => sessionsDb.getSessionById(id)?.provider === 'opencode';
 const isCodexSession = (id: string) => sessionsDb.getSessionById(id)?.provider === 'codex';
+const isAntigravitySession = (id: string) => sessionsDb.getSessionById(id)?.provider === 'antigravity';
 const chatGateway: ChatWebSocketDependencies = {
     runtime: providerRuntimeService,
     terminal: {
@@ -139,25 +144,36 @@ const chatGateway: ChatWebSocketDependencies = {
         watch: (sessionId, socket) => {
             if (isOpenCodeSession(sessionId)) openCodeTerminal.watch(sessionId, socket);
             else if (isCodexSession(sessionId)) codexMonitor.watch(sessionId, socket);
+            else if (isAntigravitySession(sessionId)) antigravityMonitor.watch(sessionId, socket);
             else if (sessionsDb.getSessionById(sessionId)?.provider === 'claude') sessionMonitor.watch(sessionId, socket);
         },
         unwatchSocket: (socket) => {
             sessionMonitor.unwatchSocket(socket);
             codexMonitor.unwatchSocket(socket);
             openCodeTerminal.unwatch(socket);
+            antigravityMonitor.unwatchSocket(socket);
         },
         focusQuestions: async (sessionId, open) => isCodexSession(sessionId) && codexMonitor.focusQuestions(sessionId, open),
         chooseOption: (sessionId, optionIndex, freeText, codexQuestionId, openCodeDialogId) => openCodeDialogId
           ? isOpenCodeSession(sessionId) ? openCodeTerminal.chooseDialog(sessionId, openCodeDialogId, optionIndex, freeText) : Promise.resolve(false)
           : isCodexSession(sessionId)
           ? codexMonitor.chooseOption(sessionId, optionIndex, codexQuestionId)
+          : isAntigravitySession(sessionId)
+          ? chooseAntigravityOption(sessionId, optionIndex, freeText)
           : codexQuestionId || isOpenCodeSession(sessionId) ? Promise.resolve(false) : sessionMonitor.chooseOption(sessionId, optionIndex, freeText),
-        switchQuestion: async (sessionId, step) => !isOpenCodeSession(sessionId) && !isCodexSession(sessionId) && sessionMonitor.switchQuestion(sessionId, step),
-        sendKeys: (sessionId, keys) => isOpenCodeSession(sessionId) ? Promise.resolve(false) : (isCodexSession(sessionId) ? codexMonitor : sessionMonitor).sendKeys(sessionId, keys),
+        switchQuestion: async (sessionId, step) => !isOpenCodeSession(sessionId) && !isCodexSession(sessionId) && !isAntigravitySession(sessionId) && sessionMonitor.switchQuestion(sessionId, step),
+        sendKeys: (sessionId, keys) => isOpenCodeSession(sessionId)
+          ? Promise.resolve(false)
+          : isAntigravitySession(sessionId)
+          ? sendAntigravityKeys(sessionId, keys)
+          : (isCodexSession(sessionId) ? codexMonitor : sessionMonitor).sendKeys(sessionId, keys),
         typeWhileBusy: async (sessionId, text, attachments) => {
             if (isOpenCodeSession(sessionId)) return false;
             if (isCodexSession(sessionId)) {
                 return steerCodexTurn(sessionId, text, attachments);
+            }
+            if (isAntigravitySession(sessionId)) {
+                return steerAntigravityTurn(sessionId, text, attachments);
             }
             const pane = await findAgentWindow(sessionId);
             if (!pane) {

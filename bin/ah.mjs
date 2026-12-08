@@ -10,12 +10,12 @@ const HELP = `Usage: ah <command> [options]
 
   projects                         Registered projects
   ls [--project P] [--recent N]    Live agent windows (or the N most recent conversations)
-  new [--provider claude|codex|opencode] [--project P] [--trust-folder] [text]
+  new [--provider claude|codex|opencode|antigravity] [--project P] [--trust-folder] [text]
                                    Start a session (project defaults to the current directory)
   send <session> [text]            Send a message; a busy session queues it
   read <session> [--last N]        Last N messages (default 10)
   usage [session]                  Context use (default: the calling agent session)
-  models [--provider claude|codex|opencode] [--project P]
+  models [--provider claude|codex|opencode|antigravity] [--project P]
                                    Models and effort levels for --model / --effort
   notify [--title T] [text]        Push a notification to the user's subscribed browsers;
                                    inside an agent session it opens that session's chat
@@ -111,8 +111,8 @@ async function readStdin() {
 }
 
 function callingThreadId() {
-  return process.env.AH_OPENCODE_APP_SESSION_ID || process.env.CODEX_THREAD_ID
-    || process.env.CODEX_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
+  return process.env.AH_OPENCODE_APP_SESSION_ID || process.env.ANTIGRAVITY_CONVERSATION_ID
+    || process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
 }
 
 async function findOwnSessionId(config) {

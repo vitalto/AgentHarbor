@@ -89,6 +89,30 @@ AgentHarbor resumes the native session by its ID after idle close or reconnect. 
 stores its history in its shared SQLite database. Archiving or deleting the chat in
 AgentHarbor changes the app's index. OpenCode can still open the native history.
 
+## Antigravity CLI chat
+
+Install [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started) and sign in
+with Google OAuth, a Gemini API key, or ADC. Set `AH_ANTIGRAVITY_CMD` if `agy` is outside `PATH`
+(for Windows `agy.exe` from WSL, set an absolute WSL path such as
+`/mnt/c/Users/<you>/AppData/Local/agy/bin/agy.exe` along with `AH_ANTIGRAVITY_HOME` pointing to
+`/mnt/c/Users/<you>/.gemini/antigravity-cli`).
+
+Select **Google Antigravity** in the new chat model picker. AgentHarbor launches `agy` in tmux
+with a session-only `--settings` file that collects live state telemetry without modifying
+`~/.gemini/antigravity-cli/settings.json`, reads transcripts from
+`<AH_ANTIGRAVITY_HOME>/brain/<id>/.system_generated/logs/transcript_full.jsonl` and
+`conversation_summaries.db`, and supports model/effort switching, Shift+Tab execution modes
+(`default`, `acceptEdits`, `auto`, `plan`), MCP (`~/.gemini/config/mcp_config.json` and
+`<workspace>/.agents/mcp_config.json`), skills, and `ah`:
+
+```sh
+ah new --provider antigravity --project /path/to/project "task"
+ah models --provider antigravity
+ah send <session> "follow-up"
+ah read <session>
+ah usage <session>
+```
+
 ## Features
 
 - **Chat view of a live TUI** - markdown, code blocks, diffs, tool cards and thinking blocks, rendered

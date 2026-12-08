@@ -10,7 +10,15 @@ import { providerTokenUsageService } from '@/modules/providers/services/provider
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
-import { AgentWindowError, getPermissionMode, setPermissionMode, type PermissionMode } from '@/modules/tmux/index.js';
+import {
+  AgentWindowError,
+  getAntigravityPermissionMode,
+  getPermissionMode,
+  setAntigravityPermissionMode,
+  setPermissionMode,
+  type PermissionMode,
+} from '@/modules/tmux/index.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import type {
   CustomProviderModelEffort,
   CustomProviderModelInput,
@@ -345,7 +353,7 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
 
 const parseProvider = (value: unknown): LLMProvider => {
   const normalized = normalizeProviderParam(value);
-  if (normalized === 'claude' || normalized === 'codex' || normalized === 'opencode') {
+  if (normalized === 'claude' || normalized === 'codex' || normalized === 'opencode' || normalized === 'antigravity') {
     return normalized;
   }
 
@@ -1024,11 +1032,16 @@ router.post(
 
 const PERMISSION_MODES = new Set(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
 
-/** The permission mode of the session's Claude window (null when it has none). */
+/** The permission mode of the session's live window (null when it has none). */
 router.get(
   '/sessions/:sessionId/permission-mode',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse({ mode: await getPermissionMode(parseSessionId(req.params.sessionId)) }));
+    const sessionId = parseSessionId(req.params.sessionId);
+    const provider = sessionsDb.getSessionById(sessionId)?.provider;
+    const mode = provider === 'antigravity'
+      ? await getAntigravityPermissionMode(sessionId)
+      : await getPermissionMode(sessionId);
+    res.json(createApiSuccessResponse({ mode }));
   }),
 );
 
@@ -1042,7 +1055,11 @@ router.post(
       throw new AppError('Unknown permission mode.', { code: 'INVALID_PERMISSION_MODE', statusCode: 400 });
     }
     try {
-      res.json(createApiSuccessResponse({ mode: await setPermissionMode(sessionId, mode as PermissionMode) }));
+      const provider = sessionsDb.getSessionById(sessionId)?.provider;
+      const updated = provider === 'antigravity'
+        ? await setAntigravityPermissionMode(sessionId, mode)
+        : await setPermissionMode(sessionId, mode as PermissionMode);
+      res.json(createApiSuccessResponse({ mode: updated }));
     } catch (error) {
       if (error instanceof AgentWindowError) {
         throw new AppError(error.message, { code: 'PERMISSION_MODE_FAILED', statusCode: 409 });

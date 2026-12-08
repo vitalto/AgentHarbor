@@ -360,6 +360,9 @@
       "opencode": {
         "description": "CLI-ассистент OpenCode"
       },
+      "antigravity": {
+        "description": "CLI-ассистент Google Antigravity"
+      },
       "claude": {
         "description": "AI-ассистент Anthropic Claude"
       }

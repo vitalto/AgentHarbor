@@ -8,7 +8,7 @@ import { openCodeDb, projectsDb, sessionsDb } from '@/modules/database/index.js'
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import { AgentBusyElsewhereError, AgentWindowError, clearAgentConversation, closeAgentWindow, closeCodexWindow, ensureAgentWindow, ensureCodexWindow, getCodexCliConfig, getLiveProcessStartTime, listCodexLiveThreads, moveSessionToTmux, paneRegistry, readClaudeProcesses, readClaudeStatuses, toLocalPath, trustFolderOnNextStart } from '@/modules/tmux/index.js';
+import { AgentBusyElsewhereError, AgentWindowError, clearAgentConversation, closeAgentWindow, closeAntigravityWindow, closeCodexWindow, ensureAgentWindow, ensureAntigravityWindow, ensureCodexWindow, getCodexCliConfig, getLiveProcessStartTime, listAntigravityLiveSessions, listCodexLiveThreads, moveSessionToTmux, paneRegistry, readClaudeProcesses, readClaudeStatuses, toLocalPath, trustFolderOnNextStart } from '@/modules/tmux/index.js';
 import { listBackgroundCommands, listRunningBackgroundCommands, type SessionBackgroundCommand } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type {
@@ -278,6 +278,25 @@ export const sessionsService = {
           statusText: activity, ...(activity !== 'active' && { canInterrupt: false as const }),
           ...(tasks.length > 0 && { tasks }), ...(activity === 'idle' && { background: true as const }) });
       }
+    }
+    for (const live of await listAntigravityLiveSessions()) {
+      const session = sessionsDb.getSessionById(live.appSessionId)
+        ?? (live.providerSessionId ? sessionsDb.getSessionByProviderSessionId(live.providerSessionId) : null);
+      if (!session) continue;
+      if (live.activity === 'idle' && !(live.telemetry?.task_count ?? 0)) continue;
+      const active = runningById.get(session.session_id);
+      if (active) continue;
+      if (entries.some((entry) => entry.sessionId === session.session_id)) continue;
+      entries.push({
+        sessionId: session.session_id,
+        provider: 'antigravity',
+        startedAt: live.updatedAt,
+        terminalOnly: true,
+        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+        canInterrupt: live.activity === 'working',
+        statusText: live.activity === 'waiting' ? 'Waiting for your confirmation' : 'Working in the terminal',
+        ...(live.activity === 'idle' && { background: true as const }),
+      });
     }
     return entries;
   },
@@ -922,6 +941,23 @@ export const sessionsService = {
         projectPath: session.project_path, title: session.custom_name, location: 'tmux', windowName: holder.pane.windowName,
         pid: holder.pane.panePid, activity: activity === 'active' ? 'busy' : activity, duplicateProcesses: false });
     }
+    for (const live of await listAntigravityLiveSessions()) {
+      const session = sessionsDb.getSessionById(live.appSessionId)
+        ?? (live.providerSessionId ? sessionsDb.getSessionByProviderSessionId(live.providerSessionId) : null);
+      if (!session) continue;
+      agents.push({
+        sessionId: session.session_id,
+        provider: 'antigravity',
+        providerSessionId: live.providerSessionId ?? '',
+        projectPath: session.project_path,
+        title: session.custom_name,
+        location: 'tmux',
+        windowName: live.pane.windowName,
+        pid: live.pane.panePid,
+        activity: live.activity === 'working' ? 'busy' : live.activity,
+        duplicateProcesses: false,
+      });
+    }
     return agents;
   },
 
@@ -938,6 +974,7 @@ export const sessionsService = {
     let pane;
     try {
       if (current.provider === 'opencode') throw new AgentWindowError('Start a new OpenCode session to retain this conversation.');
+      if (current.provider === 'antigravity') throw new AgentWindowError('Start a new Antigravity session to keep this conversation in history.');
       if (current.provider === 'codex') {
         throw new AgentWindowError('Start a new Codex session to keep this conversation in history.');
       }
@@ -966,6 +1003,7 @@ export const sessionsService = {
   async closeAgent(sessionId: string, options: { force?: boolean } = {}): Promise<boolean> {
     try {
       if (sessionsDb.getSessionById(sessionId)?.provider === 'opencode') return await openCodeTerminal.close(sessionId);
+      if (sessionsDb.getSessionById(sessionId)?.provider === 'antigravity') return await closeAntigravityWindow(sessionId);
       if (sessionsDb.getSessionById(sessionId)?.provider === 'codex') return await closeCodexWindow(sessionId);
       return await closeAgentWindow(sessionId, options);
     } catch (error) {
@@ -984,8 +1022,10 @@ export const sessionsService = {
   async moveAgentToTmux(sessionId: string, options: { force?: boolean } = {}): Promise<{ sessionId: string; windowName: string }> {
     try {
       const provider = sessionsDb.getSessionById(sessionId)?.provider;
-      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId) : provider === 'codex'
-        ? await ensureCodexWindow(sessionId) : await moveSessionToTmux(sessionId, options);
+      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId)
+        : provider === 'antigravity' ? await ensureAntigravityWindow(sessionId)
+        : provider === 'codex' ? await ensureCodexWindow(sessionId)
+        : await moveSessionToTmux(sessionId, options);
       return { sessionId, windowName: pane.pane.windowName };
     } catch (error) {
       if (error instanceof AgentBusyElsewhereError) {
@@ -1006,8 +1046,10 @@ export const sessionsService = {
   async openAgentWindow(sessionId: string): Promise<{ sessionId: string; windowName: string }> {
     try {
       const provider = sessionsDb.getSessionById(sessionId)?.provider;
-      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId) : provider === 'codex'
-        ? await ensureCodexWindow(sessionId) : await ensureAgentWindow(sessionId);
+      const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId)
+        : provider === 'antigravity' ? await ensureAntigravityWindow(sessionId)
+        : provider === 'codex' ? await ensureCodexWindow(sessionId)
+        : await ensureAgentWindow(sessionId);
       return { sessionId, windowName: pane.pane.windowName };
     } catch (error) {
       if (error instanceof AgentWindowError) {

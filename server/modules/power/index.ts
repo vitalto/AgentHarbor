@@ -5,15 +5,19 @@ import type { createOpenCodeLifecycle } from '@/modules/providers/index.js';
 import { createPowerControl } from '@/modules/power/power-control.js';
 import { createPowerRouter } from '@/modules/power/power.routes.js';
 import { createShutdownWhenIdle } from '@/modules/power/shutdown-when-idle.service.js';
-import { findUnfinishedAgents, isAwaitingApiErrorRetry, listCodexLiveThreads, type UnfinishedAgent } from '@/modules/tmux/index.js';
+import { findUnfinishedAgents, isAwaitingApiErrorRetry, listAntigravityLiveSessions, listCodexLiveThreads, type UnfinishedAgent } from '@/modules/tmux/index.js';
 
 /** An unfinished agent as Settings lists it: by the chat it belongs to, when AgentHarbor knows that chat. */
-type WatchedAgent = UnfinishedAgent & { sessionId: string | null; title: string | null; provider: 'claude' | 'codex' | 'opencode' };
+type WatchedAgent = UnfinishedAgent & { sessionId: string | null; title: string | null; provider: 'claude' | 'codex' | 'opencode' | 'antigravity' };
 type FindOpenCodeAgents = ReturnType<typeof createOpenCodeLifecycle>['findUnfinishedAgents'];
 let findOpenCodeAgents: FindOpenCodeAgents = async () => [];
 
 async function findWatchedAgents(): Promise<WatchedAgent[]> {
-  const [claude, threads] = await Promise.all([findUnfinishedAgents(), listCodexLiveThreads()]);
+  const [claude, threads, agySessions] = await Promise.all([
+    findUnfinishedAgents(),
+    listCodexLiveThreads(),
+    listAntigravityLiveSessions(),
+  ]);
   const agents: Array<UnfinishedAgent & { provider: WatchedAgent['provider'] }> = claude.map(agent => ({ ...agent, provider: 'claude' }));
   for (const thread of threads) {
     let work: UnfinishedAgent['work'];
@@ -22,6 +26,20 @@ async function findWatchedAgents(): Promise<WatchedAgent[]> {
     else if (isAwaitingApiErrorRetry(thread.providerSessionId)) work = 'api-retry';
     else continue;
     agents.push({ providerSessionId: thread.providerSessionId, cwd: thread.pane?.cwd ?? null, work, provider: 'codex' });
+  }
+  for (const live of agySessions) {
+    const hasRunningSubagents = (live.telemetry?.subagents ?? []).some((s) => s.status === 'running');
+    const hasBackgroundTasks = (live.telemetry?.task_count ?? 0) > 0;
+    let work: UnfinishedAgent['work'];
+    if (live.activity === 'working' || live.activity === 'waiting') work = 'turn';
+    else if (hasBackgroundTasks || hasRunningSubagents) work = 'background-command';
+    else continue;
+    agents.push({
+      providerSessionId: live.providerSessionId ?? live.appSessionId,
+      cwd: live.pane.cwd ?? null,
+      work,
+      provider: 'antigravity',
+    });
   }
   const watched = agents.map((agent) => {
     const session = sessionsDb.getSessionByProviderSessionId(agent.providerSessionId);

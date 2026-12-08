@@ -526,6 +526,58 @@ const ensureProjectsForSessionPaths = (db: Database): void => {
   `);
 };
 
+const ensureProviderModelsIncludesAntigravity = (db: Database): void => {
+  if (!tableExists(db, 'provider_models')) {
+    return;
+  }
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || row.sql.includes("'antigravity'")) {
+    return;
+  }
+
+  console.log('Running migration: Updating provider_models CHECK constraint to allow antigravity');
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN TRANSACTION');
+    db.exec('DROP TABLE IF EXISTS provider_models__new');
+    db.exec(`
+      CREATE TABLE provider_models__new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode', 'antigravity')),
+        model_id TEXT NOT NULL,
+        model_name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        effort_values TEXT DEFAULT NULL,
+        effort_default TEXT DEFAULT NULL,
+        UNIQUE(provider, model_id)
+      )
+    `);
+    db.exec(`
+      INSERT INTO provider_models__new (
+        id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default
+      )
+      SELECT id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default
+      FROM provider_models
+    `);
+    db.exec('DROP TABLE provider_models');
+    db.exec('ALTER TABLE provider_models__new RENAME TO provider_models');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
+      ON provider_models(provider, sort_order, id)
+    `);
+    db.exec('COMMIT');
+  } catch (migrationError) {
+    db.exec('ROLLBACK');
+    throw migrationError;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+};
+
 export const runMigrations = (db: Database) => {
   try {
     const usersTableInfo = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
@@ -557,6 +609,7 @@ export const runMigrations = (db: Database) => {
       ON provider_models(provider, sort_order, id)
     `);
     addProviderModelEffortColumns(db);
+    ensureProviderModelsIncludesAntigravity(db);
     if (tableExists(db, 'opencode_sources')) {
       const columns = getTableInfo(db, 'opencode_sources').map(row => row.name);
       addColumnToTableIfNotExists(db, 'opencode_sources', columns, 'index_revision', 'TEXT');

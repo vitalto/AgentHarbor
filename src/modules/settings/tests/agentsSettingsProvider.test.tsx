@@ -36,7 +36,7 @@ describe('agent selection in settings', () => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     const onLogin = vi.fn();
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status, opencode: { ...status, installed: false } }}
+      providerAuthStatus={{ claude: status, codex: status, opencode: { ...status, installed: false }, antigravity: status }}
       onProviderLogin={onLogin}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
@@ -54,7 +54,7 @@ describe('agent selection in settings', () => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     const onLogin = vi.fn();
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={onLogin}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status, antigravity: status }} onProviderLogin={onLogin}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);
@@ -69,14 +69,14 @@ describe('agent selection in settings', () => {
     expect(onLogin).toHaveBeenCalledWith('codex');
   });
 
-  it.each(['Codex', 'OpenCode'])('edits common agent settings from %s Runtime', async (provider) => {
+  it.each(['Codex', 'OpenCode', 'Antigravity'])('edits common agent settings from %s Runtime', async (provider) => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     saveAgentSettings.mockClear().mockImplementation(async (changes) => runtimeSettings(changes));
     readShutdownWhenIdle.mockImplementation(async () => Response.json({
       data: { armed: false, shutdownAt: null, quietPeriodMs: 60_000, shutdownDelaySeconds: 60 },
     }));
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status, antigravity: status }} onProviderLogin={vi.fn()}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);
@@ -113,7 +113,7 @@ describe('agent selection in settings', () => {
       },
     }));
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status, antigravity: status }} onProviderLogin={vi.fn()}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);
@@ -136,7 +136,7 @@ describe('agent selection in settings', () => {
       },
     }));
     render(<AgentsSettingsTab
-      providerAuthStatus={{ claude: status, codex: status, opencode: status }} onProviderLogin={vi.fn()}
+      providerAuthStatus={{ claude: status, codex: status, opencode: status, antigravity: status }} onProviderLogin={vi.fn()}
       claudePermissions={{ allowedTools: [], disallowedTools: [], skipPermissions: false }}
       onClaudePermissionsChange={vi.fn()} projects={[]}
     />);

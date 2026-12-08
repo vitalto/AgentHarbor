@@ -17,6 +17,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // xhigh-capable models alone, but listing it here keeps a stored ultracode
   // selection from being reset during catalog hydration.
   claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+  antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 const toProviderEffortOptions = (
@@ -35,6 +36,7 @@ const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-
 const FALLBACK_PERMISSION_MODES: Partial<Record<LLMProvider, PermissionMode[]>> = {
   codex: ['default'],
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+  antigravity: ['default', 'acceptEdits', 'auto', 'plan'],
 };
 
 type ProviderCapabilities = {

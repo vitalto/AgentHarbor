@@ -1,3 +1,4 @@
+import { AntigravityProvider } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { ClaudeProvider } from '@/modules/providers/list/claude/claude.provider.js';
 import { CodexProvider } from '@/modules/providers/list/codex/codex.provider.js';
 import { openCodeProvider } from '@/modules/providers/list/opencode/opencode.provider.js';
@@ -9,6 +10,7 @@ const providers: Record<LLMProvider, IProvider> = {
   claude: new ClaudeProvider(),
   codex: new CodexProvider(),
   opencode: openCodeProvider,
+  antigravity: new AntigravityProvider(),
 };
 
 /**

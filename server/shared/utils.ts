@@ -252,6 +252,28 @@ export function getCodexHome(): string {
   return process.env.AH_CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 }
 
+/**
+ * Server-visible directory containing Antigravity CLI state (`settings.json`,
+ * `conversation_summaries.db`, `brain/`, `conversations/`).
+ *
+ * Used by the Antigravity tmux CLI profile, session store, synchronizer, and watcher.
+ */
+export function getAntigravityHome(): string {
+  return process.env.AH_ANTIGRAVITY_HOME?.trim()
+    || path.join(os.homedir(), '.gemini', 'antigravity-cli');
+}
+
+/**
+ * Server-visible directory containing shared Antigravity customizations
+ * (`mcp_config.json`, `skills/`, `hooks.json`).
+ *
+ * Used by the Antigravity MCP and skills providers.
+ */
+export function getAntigravityConfigDir(): string {
+  return process.env.AH_ANTIGRAVITY_CONFIG_DIR?.trim()
+    || path.join(path.dirname(getAntigravityHome()), 'config');
+}
+
 //----------------- PROVIDER TRANSCRIPT RETENTION ------------
 /** Used by the provider indexer and explicit restore to respect Codex's native archive. */
 export function isArchivedCodexRollout(file: string): boolean {

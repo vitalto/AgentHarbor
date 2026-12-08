@@ -16,7 +16,7 @@ type Mode = string;
 
 type PermissionModePickerProps = {
   sessionId: string;
-  provider?: 'claude' | 'opencode';
+  provider?: 'claude' | 'opencode' | 'antigravity';
   isActive?: boolean;
   onApplied?: () => void;
 };
