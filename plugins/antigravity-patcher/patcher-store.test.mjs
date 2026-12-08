@@ -159,3 +159,14 @@ test('falls back to a standard install path when where fails', async () => {
   });
   assert.equal(found, 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe');
 });
+
+test('falls back to WSL paths already mounted under /mnt when where cannot run', async () => {
+  const found = await findAgyPath({
+    platform: 'linux',
+    env: {},
+    userNames: ['me'],
+    run: async () => ({ code: 127, output: '' }),
+    existsSync: (p) => p === '/mnt/c/Users/me/AppData/Local/agy/bin/agy.exe',
+  });
+  assert.equal(found, '/mnt/c/Users/me/AppData/Local/agy/bin/agy.exe');
+});

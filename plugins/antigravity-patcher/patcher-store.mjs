@@ -184,8 +184,8 @@ export async function findAgyPath({
 
   const exists = (value) => {
     if (!value) return false;
-    const local = platform === 'linux' ? toWslPath(value) : value;
-    return Boolean(local) && existsSync(local);
+    const local = platform === 'linux' ? (toWslPath(value) ?? value) : value;
+    return existsSync(local);
   };
 
   if (exists(candidate)) return candidate;
