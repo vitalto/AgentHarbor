@@ -1,11 +1,15 @@
 /** Pure helpers for the Antigravity patcher plugin. */
 
 import { spawn as nodeSpawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const ANSI_ESCAPE = /\x1b\[[0-9;]*m/g;
 
 export const MAX_OUTPUT_BYTES = 8 * 1024;
 export const COMMAND_TIMEOUT_MS = 120_000;
+export const SCRIPT_FILENAME = 'manager.py';
+export const SCRIPT_URL = 'https://raw.githubusercontent.com/QNIX-Dev/eligibility-antigravity-patcher/main/manager.py';
 
 export function toWslPath(value) {
   if (typeof value !== 'string') return null;
@@ -87,4 +91,49 @@ export function runCommand({
     child.on('error', (error) => chunks.push(error?.message ?? String(error)));
     child.on('close', (code) => finish(code));
   });
+}
+
+function scriptPath(dir) {
+  return path.join(dir, SCRIPT_FILENAME);
+}
+
+export async function downloadScript({ dir, fetchImpl = fetch }) {
+  const response = await fetchImpl(SCRIPT_URL);
+  if (!response.ok) throw new Error(`manager.py download failed (${response.status})`);
+  const text = await response.text();
+  await fs.promises.mkdir(dir, { recursive: true });
+  const target = scriptPath(dir);
+  const temporary = `${target}.tmp`;
+  await fs.promises.writeFile(temporary, text, 'utf8');
+  await fs.promises.rename(temporary, target);
+  return { path: target };
+}
+
+export async function ensureScript({ dir, fetchImpl = fetch }) {
+  const target = scriptPath(dir);
+  if (fs.existsSync(target)) return { path: target, downloaded: false };
+  const downloaded = await downloadScript({ dir, fetchImpl });
+  return { ...downloaded, downloaded: true };
+}
+
+function normalizeConfig(value) {
+  return {
+    agyPath: typeof value?.agyPath === 'string' ? value.agyPath.trim() : '',
+    pythonPath: typeof value?.pythonPath === 'string' ? value.pythonPath.trim() : '',
+  };
+}
+
+export function readConfig(configPath) {
+  try {
+    return normalizeConfig(JSON.parse(fs.readFileSync(configPath, 'utf8')));
+  } catch {
+    return { agyPath: '', pythonPath: '' };
+  }
+}
+
+export function writeConfig(configPath, input) {
+  const config = normalizeConfig({ ...readConfig(configPath), ...input });
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  return config;
 }

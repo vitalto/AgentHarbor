@@ -1,7 +1,20 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildManagerArgs, capOutput, parseStatus, runCommand, toWindowsPath, toWslPath } from './patcher-store.mjs';
+import {
+  buildManagerArgs,
+  capOutput,
+  ensureScript,
+  parseStatus,
+  readConfig,
+  runCommand,
+  toWindowsPath,
+  toWslPath,
+  writeConfig,
+} from './patcher-store.mjs';
 
 test('translates Windows drive paths to WSL mount paths', () => {
   assert.equal(toWslPath('C:\\Users\\me\\agy.exe'), '/mnt/c/Users/me/agy.exe');
@@ -60,4 +73,30 @@ test('kills a hung command at the timeout', async () => {
   });
   assert.equal(result.timedOut, true);
   assert.equal(result.code, null);
+});
+
+test('downloads manager.py once and reuses it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: true, text: async () => 'print(1)\n' }; };
+  const first = await ensureScript({ dir, fetchImpl });
+  const second = await ensureScript({ dir, fetchImpl });
+  assert.equal(first.downloaded, true);
+  assert.equal(second.downloaded, false);
+  assert.equal(calls, 1);
+  assert.equal(fs.readFileSync(first.path, 'utf8'), 'print(1)\n');
+});
+
+test('reports a failed download with the HTTP status', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  const fetchImpl = async () => ({ ok: false, status: 503, text: async () => '' });
+  await assert.rejects(() => ensureScript({ dir, fetchImpl }), /download failed \(503\)/i);
+});
+
+test('round-trips settings and writes owner-only config', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-patcher-'));
+  const configPath = path.join(dir, 'config.json');
+  assert.deepEqual(readConfig(configPath), { agyPath: '', pythonPath: '' });
+  writeConfig(configPath, { agyPath: ' C:\\x\\agy.exe ', pythonPath: '' });
+  assert.deepEqual(readConfig(configPath), { agyPath: 'C:\\x\\agy.exe', pythonPath: '' });
 });
