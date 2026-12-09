@@ -381,6 +381,22 @@ test('Codex reads the paused Goal dialog above the inactive composer and wrapped
   assert.equal(draft.dialog, null);
 });
 
+test('Codex reads a centered Goal dialog with terminal output beside and below its footer', () => {
+  const footer = 'log \x1b[1menter\x1b[0;2m select · \x1b[0;1mesc\x1b[0;2m back\x1b[0m background';
+  const lines = [
+    ...goalResumeLines.slice(0, 8), footer,
+    ...Array.from({ length: 14 }, (_, index) => `Terminal output ${index}`),
+    ...goalResumeLines.slice(9),
+  ];
+  const capture = { ...base, cursorY: 8, cursorVisible: false, lines };
+  const screen = parseCodexScreen(capture);
+  assert.equal(screen.activity, 'waiting');
+  assert.equal(screen.dialog?.codexGoalResume, true);
+  assert.deepEqual(screen.dialog.options.map(({ label }) => label), ['Resume goal', 'Leave paused']);
+  const quoted = lines.map((line) => line === footer ? line.replace(/\x1b\[[0-9;]*m/g, '') : line);
+  assert.equal(parseCodexScreen({ ...capture, lines: quoted }).dialog, null);
+});
+
 test('Codex only accepts an explicit Goal choice on the matching live dialog', async (t) => {
   const nativeId = '00000000-0000-4000-8000-000000000001';
   let lines = goalResumeLines;

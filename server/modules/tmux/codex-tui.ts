@@ -39,14 +39,21 @@ function readFolderAccessPrompt(lines: string[]): TuiPrompt | null {
 
 function readGoalResumePrompt(lines: string[], styledLines: string[]): TuiPrompt | null {
   const question = 'Resume paused goal?';
-  const footer = lines.map((line) => /^\s*enter select\s*·\s*esc back$/i.test(line)).lastIndexOf(true);
-  // The centered overlay leaves the inactive composer and status bar visible below its own hint.
-  if (footer < 0 || lines.slice(footer + 1).filter(Boolean).length > 4) return null;
   const styledTitle = '\x1b[1m' + question + '\x1b[0m';
-  const title = lines.slice(0, footer).map((line, index) => line.trim() === question
+  const title = lines.map((line, index) => line.trim() === question
     || styledLines[index].includes(styledTitle)).lastIndexOf(true);
   if (title < 0) return null;
   const inset = lines[title].indexOf(question);
+  // A tall terminal can show scrollback beside the centered overlay and many rows below it.
+  const styledFooter = /\x1b\[1menter\x1b\[0;2m select · \x1b\[0;1mesc\x1b\[0;2m back/u;
+  const footer = lines.findIndex((line, index) => {
+    if (index <= title) return false;
+    const hint = styledFooter.exec(styledLines[index]);
+    if (hint && styledLines[index].slice(0, hint.index).replace(sgr, '').length === inset) return true;
+    return /^\s*enter select\s*·\s*esc back$/i.test(line) && lines.slice(index + 1).filter(Boolean).length <= 4;
+  });
+  if (footer < 0) return null;
+
   const menuRows = lines.slice(title + 1, footer);
   const labels = ['Resume goal', 'Leave paused'];
   const choices = menuRows.flatMap((line, index) => {
