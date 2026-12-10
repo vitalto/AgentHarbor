@@ -16,6 +16,8 @@ import {
 } from './patcher-store.mjs';
 
 const ACTION_LABELS = { patch: 'Patch', restore: 'Restore' };
+const SIGNATURE_MISMATCH = /no architecture gate signature matched|unsupported version/i;
+const LOCKED_OUTPUT = /permission denied writing/i;
 
 /** Endpoint logic for the Antigravity patcher page; transport lives in server.mjs. */
 export function createPatcherApp({
@@ -84,6 +86,15 @@ export function createPatcherApp({
     }));
   };
 
+  const refreshScript = async () => {
+    try {
+      await downloadScript({ dir: dataDir, fetchImpl });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const runAction = async (action, context) => {
     const target = commandPath(context.agyPath, context.python);
     if (!target) return { error: 'Antigravity CLI not found. Set its path in settings.' };
@@ -93,15 +104,25 @@ export function createPatcherApp({
       agyPath: target,
       action,
     });
-    const result = await execute(context.python, args);
+    let result = await execute(context.python, args);
+    if (result.code !== 0 && SIGNATURE_MISMATCH.test(result.output)) {
+      await refreshScript();
+      result = await execute(context.python, args);
+    }
     if (result.timedOut) {
       return { error: `${ACTION_LABELS[action] ?? action} timed out`, output: result.output };
     }
     const status = await runStatus(context);
+    const label = ACTION_LABELS[action] ?? action;
     return {
       action,
       output: result.output,
       code: result.code,
+      error: result.code === 0
+        ? undefined
+        : LOCKED_OUTPUT.test(result.output)
+          ? 'agy.exe is locked. Close running agy windows and retry.'
+          : `${label} failed. See the output.`,
       agyPath: context.agyPath,
       python: context.python,
       scriptPath: context.script.path,
@@ -114,7 +135,11 @@ export function createPatcherApp({
   const handleRequest = async ({ method, path: route, body }) => {
     if (route === '/state' && method === 'GET') {
       const context = await resolveContext();
-      const result = await runStatus(context);
+      let result = await runStatus(context);
+      if (result && parseStatus(result.output).state === 'unknown') {
+        await refreshScript();
+        result = await runStatus(context);
+      }
       if (result?.timedOut) {
         return {
           status: 200,

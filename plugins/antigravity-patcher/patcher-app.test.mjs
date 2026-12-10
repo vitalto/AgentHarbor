@@ -71,6 +71,61 @@ test('requests serialize instead of running concurrently', async () => {
   assert.equal(maxActive, 1);
 });
 
+test('GET /state refreshes a stale script when the binary is unknown', async () => {
+  let fetchCalls = 0;
+  let runs = 0;
+  const { app } = makeApp({
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return { ok: true, text: async () => 'print(2)\n' };
+    },
+    run: async () => {
+      runs += 1;
+      return runs === 1
+        ? { code: 0, output: '  [ok] status: unknown\n' }
+        : { code: 0, output: '  target: C:\\x\\agy.exe\n  [ok] status: unpatched\n' };
+    },
+  });
+  const { payload } = await app.handle({ method: 'GET', path: '/state' });
+  assert.equal(fetchCalls, 2);
+  assert.equal(payload.state.state, 'unpatched');
+});
+
+test('POST /action refreshes the script and retries an unsupported signature', async () => {
+  let patchRuns = 0;
+  let fetchCalls = 0;
+  const { app } = makeApp({
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return { ok: true, text: async () => 'print(2)\n' };
+    },
+    run: async (command, args) => {
+      if (args.includes('patch')) {
+        patchRuns += 1;
+        return patchRuns === 1
+          ? { code: 1, output: '  [!!] no architecture gate signature matched (unsupported version?)\n' }
+          : { code: 0, output: '  [ok] CLI patched\n' };
+      }
+      return { code: 0, output: '  target: C:\\x\\agy.exe\n  [ok] status: unpatched\n' };
+    },
+  });
+  const { payload } = await app.handle({ method: 'POST', path: '/action', body: { action: 'patch' } });
+  assert.equal(patchRuns, 2);
+  assert.equal(fetchCalls, 2);
+  assert.equal(payload.error, undefined);
+  assert.match(payload.output, /CLI patched/);
+});
+
+test('POST /action explains a locked agy binary', async () => {
+  const { app } = makeApp({
+    run: async (command, args) => (args.includes('patch')
+      ? { code: 1, output: '  [!!] permission denied writing /mnt/c/x/agy.exe — use an account with write access\n' }
+      : { code: 0, output: '  [ok] status: unpatched\n' }),
+  });
+  const { payload } = await app.handle({ method: 'POST', path: '/action', body: { action: 'patch' } });
+  assert.match(payload.error, /locked/i);
+});
+
 test('a status timeout is reported as an error payload', async () => {
   const { app } = makeApp({ run: async () => ({ code: null, output: '', timedOut: true }) });
   const { payload } = await app.handle({ method: 'GET', path: '/state' });
