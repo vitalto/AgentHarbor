@@ -23,6 +23,7 @@ function windowsKey(virtualKey: number, scan: number, unicode: number, modifiers
 }
 
 const endKey = windowsKey(35, 79, 0, 256);
+const escapeKey = windowsKey(27, 1, 27);
 const newline = windowsKey(13, 28, 13, 16);
 // VK_TAB queues a message. With the high byte set, the Win32 character
 // lookup still maps the low byte to HT and Crossterm delivers literal text.
@@ -58,7 +59,20 @@ export async function pasteCodexText(paneId: string, text: string,
 /** The Codex runtime interrupts turns with this key. Windows Codex launched through WSL needs a console key event for Escape. */
 export function sendCodexEscape(paneId: string, expectedTitle?: string): Promise<void> {
   if (getCodexCliConfig().pathConfig.windowsClaude) {
-    return tmuxService.pasteText(paneId, windowsKey(27, 1, 27), expectedTitle);
+    return tmuxService.pasteText(paneId, escapeKey, expectedTitle);
+  }
+  return tmuxService.sendKeys(paneId, ['Escape'], false, expectedTitle);
+}
+
+/** Used by the Shell websocket to deliver Escape while its viewer is on Windows Codex. */
+export function sendWindowsCodexViewerEscape(viewerTarget: string, paneId: string): Promise<boolean> {
+  return tmuxService.sendViewerLiteral(viewerTarget, paneId, escapeKey);
+}
+
+/** Used by the chat monitor because Codex menus do not handle a bracketed paste as a keypress. */
+export function sendCodexDialogEscape(paneId: string, expectedTitle?: string): Promise<void> {
+  if (getCodexCliConfig().pathConfig.windowsClaude) {
+    return tmuxService.sendKeys(paneId, [escapeKey], true, expectedTitle);
   }
   return tmuxService.sendKeys(paneId, ['Escape'], false, expectedTitle);
 }

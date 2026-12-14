@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { sendCodexDialogEscape } from '@/modules/tmux/codex-cli.js';
 import { findCodexWindow, inspectCodexWindow } from '@/modules/tmux/codex-windows.service.js';
 import type { MonitorSocket } from '@/modules/tmux/session-monitor.service.js';
 import { tmuxService } from '@/modules/tmux/tmux.service.js';
@@ -140,9 +141,13 @@ export function createCodexTerminalMonitor(isProcessing: (appId: string) => bool
     async sendKeys(appId: string, keys: string[]) {
       const owned = await findCodexWindow(appId);
       if (!owned) return false;
-      const { screen } = await inspectCodexWindow(appId, owned.pane);
+      const { screen, providerSessionId } = await inspectCodexWindow(appId, owned.pane);
       if (screen.activity !== 'waiting') return false;
-      await tmuxService.sendKeys(owned.pane.paneId, keys);
+      if (keys.length === 1 && keys[0] === 'Escape') {
+        await sendCodexDialogEscape(owned.pane.paneId, providerSessionId ? screen.title : undefined);
+      } else {
+        await tmuxService.sendKeys(owned.pane.paneId, keys);
+      }
       return true;
     },
   };

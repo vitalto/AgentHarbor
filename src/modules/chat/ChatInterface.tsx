@@ -398,8 +398,21 @@ function ChatInterface({
 
   usePaletteOpsRegister({ insertComposerText });
 
+  const hasTuiPrompt = Boolean(viewedTui.prompt);
+  const canCancelTuiPrompt = hasTuiPrompt && !viewedTui.prompt?.codexQuestionId && !viewedTui.prompt?.openCodeDialogId;
   useEffect(() => {
-    if (!isActive || !canAbortSession || viewedTui.prompt) {
+    if (!isActive || !canCancelTuiPrompt) return;
+    const handlePromptEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      pressTuiKey('Escape');
+    };
+    document.addEventListener('keydown', handlePromptEscape);
+    return () => document.removeEventListener('keydown', handlePromptEscape);
+  }, [isActive, canCancelTuiPrompt, pressTuiKey]);
+
+  useEffect(() => {
+    if (!isActive || !canAbortSession || hasTuiPrompt) {
       return;
     }
 
@@ -416,7 +429,7 @@ function ChatInterface({
     return () => {
       document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
     };
-  }, [isActive, canAbortSession, handleAbortSession, viewedTui.prompt]);
+  }, [isActive, canAbortSession, handleAbortSession, hasTuiPrompt]);
 
   useEffect(() => {
     return () => {

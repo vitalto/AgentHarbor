@@ -13,6 +13,7 @@ import {
   ensureCodexWindow,
   resolveAntigravityLogin,
   resolveOpenCodeLogin,
+  sendWindowsCodexViewerEscape,
   getAgentConfig,
   startAgentWindow,
   toLocalPath,
@@ -32,9 +33,11 @@ type ShellIncomingMessage = {
   loginProvider?: string;
 };
 
+type ShellAgentWindow = { pane: AgentPane; ownedPaneId?: string; windowsCodexPaneId?: string };
+
 type ShellTmuxGateway = {
   /** Resolves as soon as the window exists, even while Claude is still starting (trust dialog etc.). */
-  ensureAgentWindow: (appSessionId: string) => Promise<{ pane: AgentPane; ownedPaneId?: string }>;
+  ensureAgentWindow: (appSessionId: string) => Promise<ShellAgentWindow>;
   hasSession: () => Promise<boolean>;
   listPanes: () => Promise<AgentPane[]>;
   newWindow: (input: { cwd: string; name: string; command: string; env?: Record<string, string> }) => Promise<AgentPane>;
@@ -43,6 +46,7 @@ type ShellTmuxGateway = {
   sessionName: () => string;
   socketArgs: () => string[];
   exitCopyMode: (target: string) => Promise<void>;
+  sendWindowsCodexEscape: (target: string, paneId: string) => Promise<boolean>;
 };
 
 type ShellWebSocketDependencies = {
@@ -55,7 +59,13 @@ const defaultTmuxGateway: ShellTmuxGateway = {
     const provider = sessionsDb.getSessionById(id)?.provider;
     if (provider === 'opencode') return openCodeTerminal.ensure(id).then(holder => ({ pane: holder.pane, ownedPaneId: holder.pane.paneId }));
     if (provider === 'antigravity') return ensureAntigravityWindow(id).then(live => ({ pane: live.pane, ownedPaneId: live.pane.paneId }));
-    return provider === 'codex' ? ensureCodexWindow(id) : startAgentWindow(id);
+    if (provider === 'codex') {
+      return ensureCodexWindow(id).then(({ pane }) => ({
+        pane,
+        windowsCodexPaneId: getCodexCliConfig().pathConfig.windowsClaude ? pane.paneId : undefined,
+      }));
+    }
+    return startAgentWindow(id);
   },
   hasSession: () => tmuxService.hasSession(),
   listPanes: () => tmuxService.listPanes(),
@@ -65,6 +75,7 @@ const defaultTmuxGateway: ShellTmuxGateway = {
   sessionName: () => tmuxService.sessionName(),
   socketArgs: () => tmuxService.socketArgs(),
   exitCopyMode: (target) => tmuxService.exitCopyMode(target),
+  sendWindowsCodexEscape: sendWindowsCodexViewerEscape,
 };
 
 const SAFE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_.\-:]+$/;
@@ -189,14 +200,14 @@ async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, lo
 async function resolveTargetWindow(
   message: ShellIncomingMessage,
   gateway: ShellTmuxGateway,
-): Promise<{ windowId: string; paneId?: string }> {
+): Promise<{ windowId: string; paneId?: string; windowsCodexPaneId?: string }> {
   const sessionId = readString(message.sessionId);
   if (sessionId && message.isPlainShell !== true) {
     if (!SAFE_SESSION_ID_PATTERN.test(sessionId)) {
       throw new Error('Invalid session ID');
     }
     const pane = await gateway.ensureAgentWindow(sessionId);
-    return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId };
+    return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId, windowsCodexPaneId: pane.windowsCodexPaneId };
   }
 
   if (!(await gateway.hasSession())) {
@@ -214,7 +225,7 @@ async function resolveTargetWindow(
 export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocketDependencies = {}): void {
   const gateway = dependencies.tmux ?? defaultTmuxGateway;
   const spawnPty = dependencies.spawnPty ?? pty.spawn;
-  let viewer: { terminal: IPty; tmuxTarget: string } | null = null;
+  let viewer: { terminal: IPty; tmuxTarget: string; windowsCodexPaneId?: string; inputQueue: Promise<void> } | null = null;
   let initGeneration = 0;
   let socketClosed = false;
   let terminalSize = { cols: 80, rows: 24 };
@@ -240,10 +251,12 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
 
     let spawned: IPty;
     let windowId: string;
+    let windowsCodexPaneId: string | undefined;
     const viewerName = `ah-v-${randomBytes(4).toString('hex')}`;
     try {
       const target = await resolveTargetWindow(message, gateway);
       windowId = target.windowId;
+      windowsCodexPaneId = target.windowsCodexPaneId;
       if (socketClosed || generation !== initGeneration) {
         return;
       }
@@ -259,7 +272,7 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
       sendFrame(ws, { type: 'error', message: error instanceof Error ? error.message : String(error) });
       return;
     }
-    viewer = { terminal: spawned, tmuxTarget: `=${viewerName}:` };
+    viewer = { terminal: spawned, tmuxTarget: `=${viewerName}:`, windowsCodexPaneId, inputQueue: Promise.resolve() };
     attachedWindowId = windowId;
 
     spawned.onData((chunk) => {
@@ -287,7 +300,22 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
     }
 
     if (message.type === 'input') {
-      viewer?.terminal.write(readString(message.data));
+      const current = viewer;
+      if (!current) return;
+      const data = readString(message.data);
+      const paneId = current.windowsCodexPaneId;
+      if (!paneId) {
+        current.terminal.write(data);
+        return;
+      }
+      // Keep input ordered while tmux decides whether this viewer is still on the Codex pane.
+      current.inputQueue = current.inputQueue.then(async () => {
+        if (viewer !== current) return;
+        if (data === '\x1b' && await gateway.sendWindowsCodexEscape(current.tmuxTarget, paneId)) return;
+        if (viewer === current) current.terminal.write(data);
+      }).catch((error: unknown) => {
+        if (viewer === current) sendFrame(ws, { type: 'error', message: error instanceof Error ? error.message : String(error) });
+      });
       return;
     }
 

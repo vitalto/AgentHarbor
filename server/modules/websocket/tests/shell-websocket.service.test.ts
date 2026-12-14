@@ -55,7 +55,7 @@ function pane(windowId: string, windowName: string, overrides: Partial<AgentPane
 type SpawnCall = { file: string; args: string[]; options: { cols?: number; rows?: number; cwd?: string; env?: NodeJS.ProcessEnv } };
 
 function createHarness(overrides: {
-  ensureAgentWindow?: (appSessionId: string) => Promise<PaneSession>;
+  ensureAgentWindow?: (appSessionId: string) => Promise<PaneSession & { windowsCodexPaneId?: string }>;
   hasSession?: boolean;
   panes?: AgentPane[];
   viewers?: number;
@@ -65,6 +65,7 @@ function createHarness(overrides: {
   const ptys: Array<ReturnType<typeof createFakePty>> = [];
   const newWindows: Array<{ cwd: string; name: string; command: string; env?: Record<string, string> }> = [];
   const copyModeExits: string[] = [];
+  const codexEscapes: Array<[string, string]> = [];
   const tmux = {
     ensureAgentWindow: overrides.ensureAgentWindow ?? (async (appSessionId: string): Promise<PaneSession> => ({
       pane: pane('@5', 'project', { cwd: '/mnt/d/Develop/X' }),
@@ -84,6 +85,10 @@ function createHarness(overrides: {
     countViewers: async () => overrides.viewers ?? 0,
     killWindow: async (windowId: string) => void killedWindows.push(windowId),
     exitCopyMode: async (target: string) => void copyModeExits.push(target),
+    sendWindowsCodexEscape: async (target: string, paneId: string) => {
+      codexEscapes.push([target, paneId]);
+      return codexEscapes.length === 1;
+    },
   };
   const dependencies = {
     tmux,
@@ -96,10 +101,28 @@ function createHarness(overrides: {
   };
   const socket = createFakeSocket();
   handleShellConnection(socket as never, dependencies);
-  return { socket, spawns, ptys, newWindows, killedWindows, copyModeExits };
+  return { socket, spawns, ptys, newWindows, killedWindows, copyModeExits, codexEscapes };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Shell sends standalone Escape through the Windows Codex viewer guard and preserves other input', async () => {
+  const { socket, spawns, ptys, codexEscapes } = createHarness({
+    ensureAgentWindow: async () => ({
+      pane: pane('@5', 'codex-app'), windowsCodexPaneId: '%5', providerSessionId: 'native',
+      transcriptPath: null, cwd: '/work', registered: true,
+    }),
+  });
+  socket.emit('message', JSON.stringify({ type: 'init', sessionId: 'app' }));
+  await settle();
+  for (const data of ['\x1b', '\x1b[A', '\x1b']) {
+    socket.emit('message', JSON.stringify({ type: 'input', data }));
+  }
+  await settle();
+  const viewer = `=${spawns[0].args[5]}:`;
+  assert.deepEqual(codexEscapes, [[viewer, '%5'], [viewer, '%5']]);
+  assert.deepEqual(ptys[0].written, ['\x1b[A', '\x1b']);
+});
 
 function viewerArgsFor(windowId: string, viewerName: string): string[] {
   return [

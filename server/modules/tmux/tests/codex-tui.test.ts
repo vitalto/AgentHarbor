@@ -365,6 +365,33 @@ const goalResumeLines = [
   '› Ask Codex to do anything', '', '  test default · ~\\AppData\\Local\\Temp\\ah-goal-', '  scratch',
 ];
 
+test('a chat Escape sends a console key event to the waiting Windows Codex pane', async (t) => {
+  const command = process.env.AH_CODEX_CMD;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  process.env.AH_CODEX_CMD = 'codex.exe';
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  t.after(() => {
+    Object.defineProperty(process, 'platform', platform);
+    if (command === undefined) delete process.env.AH_CODEX_CMD;
+    else process.env.AH_CODEX_CMD = command;
+  });
+  const nativeId = '00000000-0000-4000-8000-000000000001';
+  t.mock.method(sessionsDb, 'getSessionById', () => ({ provider: 'codex', provider_session_id: nativeId }));
+  t.mock.method(tmuxService, 'listPanes', async () => [{ paneId: '%1', windowName: 'codex-app', windowId: '@1', title: nativeId }]);
+  t.mock.method(tmuxService, 'readWindowOption', async () => '%1');
+  t.mock.method(tmuxService, 'inspectPane', async () => ({
+    ...base, title: nativeId, cursorY: 8, cursorVisible: false, lines: goalResumeLines,
+  }));
+  const send = t.mock.method(tmuxService, 'sendKeys', async () => {});
+  t.mock.method(tmuxService, 'pasteText', async () => {});
+
+  const monitor = createCodexTerminalMonitor(() => false);
+  assert.equal(await monitor.sendKeys('app', ['Escape']), true);
+  assert.deepEqual(send.mock.calls.map(({ arguments: args }) => args), [
+    ['%1', ['\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_'], true, nativeId],
+  ]);
+});
+
 test('Codex reads the paused Goal dialog above the inactive composer and wrapped status', () => {
   const capture = { ...base, lines: goalResumeLines, cursorY: 8, cursorVisible: false };
   const screen = parseCodexScreen(capture);

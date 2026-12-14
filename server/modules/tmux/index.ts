@@ -33,7 +33,7 @@ export { createTranscriptTail } from '@/modules/tmux/transcript-tail.js';
 export { createCodexTerminalMonitor } from '@/modules/tmux/codex-terminal-monitor.js';
 export { readCodexScreen, typeCodexInput } from '@/modules/tmux/codex-tui.js';
 export { readCodexTurnHook } from '@/modules/tmux/codex-turn-hook.js';
-export { getCodexCliConfig, sendCodexEscape } from '@/modules/tmux/codex-cli.js';
+export { getCodexCliConfig, sendCodexEscape, sendWindowsCodexViewerEscape } from '@/modules/tmux/codex-cli.js';
 export {
   getAntigravityCliConfig,
   getAntigravityTelemetryDir,

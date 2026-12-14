@@ -209,6 +209,16 @@ export function createTmuxService(options: { socketName?: string; session?: stri
         `send-keys -X -t ${quoteForShell(target)} cancel`]);
     },
 
+    /** Keeps ordinary tmux keys with the viewer if it switched panes, entered copy mode or pressed the prefix. */
+    async sendViewerLiteral(target: string, paneId: string, text: string): Promise<boolean> {
+      const activePane = `#{==:#{pane_id},${paneId}}`;
+      const terminalInput = '#{&&:#{==:#{pane_in_mode},0},#{==:#{client_key_table},root}}';
+      const escaped = ['send-keys', '-l', '-t', paneId, '--', text].map(quoteForShell).join(' ');
+      const result = await run(['if-shell', '-F', '-t', target, `#{&&:${activePane},${terminalInput}}`,
+        escaped, 'display-message -p skipped']);
+      return result.trim() !== 'skipped';
+    },
+
     /** A user option (`@name`) on the window: it lives as long as the window, across app restarts. */
     async setWindowOption(windowId: string, name: string, value: string): Promise<void> {
       await run(['set-option', '-w', '-t', windowId, name, value]);
