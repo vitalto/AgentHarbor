@@ -86,7 +86,7 @@ export function useShellConnection({
   );
 
   const connectWebSocket = useCallback(
-    (startPi: boolean) => {
+    () => {
       if (isConnecting || isConnected) {
         return;
       }
@@ -125,7 +125,6 @@ export function useShellConnection({
               projectPath: currentProject.fullPath || currentProject.path || '',
               sessionId,
               isPlainShell: sessionId === null,
-              ...(selectedSessionRef.current?.__provider === 'pi' && (startPi || autoConnect) && { startPi: true }),
               loginProvider,
               cols: currentTerminal.cols,
               rows: currentTerminal.rows,
@@ -157,7 +156,6 @@ export function useShellConnection({
       }
     },
     [
-      autoConnect,
       clearTerminalScreen,
       fitAddonRef,
       handleSocketMessage,
@@ -172,7 +170,7 @@ export function useShellConnection({
     ],
   );
 
-  const connectToShell = useCallback((startPi = true) => {
+  const connectToShell = useCallback(() => {
     if (!isInitialized || isConnected || isConnecting || connectingRef.current) {
       return;
     }
@@ -180,7 +178,7 @@ export function useShellConnection({
     suppressAutoConnectRef.current = false;
     connectingRef.current = true;
     setIsConnecting(true);
-    connectWebSocket(startPi);
+    connectWebSocket();
   }, [connectWebSocket, isConnected, isConnecting, isInitialized]);
 
   const disconnectFromShell = useCallback((options?: { suppressAutoConnect?: boolean }) => {
@@ -206,7 +204,7 @@ export function useShellConnection({
       return;
     }
 
-    connectToShell(false);
+    connectToShell();
   }, [autoConnect, connectToShell, isConnected, isConnecting, isInitialized]);
 
   return {

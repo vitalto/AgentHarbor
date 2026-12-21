@@ -938,7 +938,7 @@ router.post(
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
     const trustFolder = parseOptionalBodyBoolean(body.trustFolder, 'trustFolder');
-    const model = typeof body.model === 'string' ? body.model : undefined;
+    const model = typeof body.model === 'string' ? body.model : provider === 'pi' ? 'Agent' : undefined;
     if (provider === 'pi' && !await sessionsService.isPiProfile(model)) {
       throw new AppError('Choose an available Pi profile.', { code: 'PI_PROFILE_REQUIRED', statusCode: 400 });
     }

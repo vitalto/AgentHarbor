@@ -31,14 +31,13 @@ type ShellIncomingMessage = {
   sessionId?: string | null;
   isPlainShell?: boolean;
   loginProvider?: string;
-  startPi?: boolean;
 };
 
 type ShellAgentWindow = { isolatedViewer?: boolean; pane: AgentPane; ownedPaneId?: string; windowsCodexPaneId?: string };
 
 type ShellTmuxGateway = {
   /** Resolves as soon as the window exists, even while Claude is still starting (trust dialog etc.). */
-  ensureAgentWindow: (appSessionId: string, startPi?: boolean) => Promise<ShellAgentWindow>;
+  ensureAgentWindow: (appSessionId: string) => Promise<ShellAgentWindow>;
   hasSession: () => Promise<boolean>;
   listPanes: () => Promise<AgentPane[]>;
   newWindow: (input: { cwd: string; name: string; command: string; env?: Record<string, string> }) => Promise<AgentPane>;
@@ -56,9 +55,9 @@ type ShellWebSocketDependencies = {
 };
 
 const defaultTmuxGateway: ShellTmuxGateway = {
-  ensureAgentWindow: (id, startPi) => {
+  ensureAgentWindow: (id) => {
     const provider = sessionsDb.getSessionById(id)?.provider;
-    if (provider === 'pi') return piTerminal.openViewer(id, startPi === true).then(pane => ({ pane, ownedPaneId: pane.paneId, isolatedViewer: true }));
+    if (provider === 'pi') return piTerminal.ensure(id).then(pane => ({ pane, ownedPaneId: pane.paneId, isolatedViewer: true }));
     if (provider === 'opencode') return openCodeTerminal.ensure(id).then(holder => ({ pane: holder.pane, ownedPaneId: holder.pane.paneId }));
     if (provider === 'antigravity') return ensureAntigravityWindow(id).then(live => ({ pane: live.pane, ownedPaneId: live.pane.paneId }));
     if (provider === 'codex') {
@@ -219,7 +218,7 @@ async function resolveTargetWindow(
     if (!SAFE_SESSION_ID_PATTERN.test(sessionId)) {
       throw new Error('Invalid session ID');
     }
-    const pane = await gateway.ensureAgentWindow(sessionId, message.startPi === true);
+    const pane = await gateway.ensureAgentWindow(sessionId);
     return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId, windowsCodexPaneId: pane.windowsCodexPaneId, isolatedViewer: pane.isolatedViewer };
   }
 

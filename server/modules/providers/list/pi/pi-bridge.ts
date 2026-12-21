@@ -98,16 +98,27 @@ export function inspectPi(refresh = false): Promise<Inventory> {
   return inventoryRequest;
 }
 
+const profileUsage: Record<string, string> = {
+  Agent: 'Default for everyday coding, tool use and independent requests in parallel.',
+  Fast: 'Quick questions, small fixes and short files.',
+  Architecture: 'Cross-module refactoring, architecture and large sets of files.',
+  Million: 'Review very large repositories or document collections in one conversation.',
+  QwenStq3: 'Use the smaller 3-bit Qwen weights when GPU memory matters.',
+  MuseBasaltLan: 'Use Muse for short tasks or compare its answers with Qwen. Requires the PC and laptop GPUs.',
+};
+
 /** Resolves the model picker options and preserves the explicit Context Mode choice in session metadata. */
 export function piCatalog(inventory: Inventory): ProviderModelsDefinition {
   return {
     DEFAULT: inventory.installed && inventory.profiles.some(profile => profile.id === 'Agent' && profile.available) ? 'Agent' : '',
     OPTIONS: inventory.installed ? inventory.profiles.filter(profile => profile.available).flatMap(profile => {
       const label = `${profile.id} · ${profile.model} · ${profile.lan ? '2 GPU' : '1 GPU'}`;
-      const description = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt slot(s)`;
+      const resources = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt ${profile.slots === 1 ? 'slot' : 'slots'}`;
+      const description = [profileUsage[profile.id], resources].filter(Boolean).join(' ');
       return [
         { value: profile.id, label, description },
-        ...(inventory.contextMode ? [{ value: profile.id + CONTEXT_MODE, label: label + ' · Context Mode', description }] : []),
+        ...(inventory.contextMode ? [{ value: profile.id + CONTEXT_MODE, label: label + ' · Context Mode',
+          description: description + '. Context Mode helps manage large tool output.' }] : []),
       ];
     }) : [],
   };

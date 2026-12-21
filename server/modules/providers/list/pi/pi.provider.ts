@@ -1,4 +1,5 @@
 import { inspectPi, piCatalog } from '@/modules/providers/list/pi/pi-bridge.js';
+import { piRuntime } from '@/modules/providers/list/pi/pi-runtime.provider.js';
 import { piSessions } from '@/modules/providers/list/pi/pi-sessions.provider.js';
 import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
@@ -35,12 +36,7 @@ export class PiProvider extends AbstractProvider {
     },
   };
 
-  readonly runtime: IProviderRuntime = {
-    async run() {
-      throw new AppError('Send Pi messages in the session Terminal.', { code: 'PI_TERMINAL_REQUIRED', statusCode: 409 });
-    },
-    abort() { return false; },
-  };
+  readonly runtime: IProviderRuntime = piRuntime;
 
   readonly mcp: IProviderMcp = {
     async listServers() { return { user: [], project: [], local: [] }; },

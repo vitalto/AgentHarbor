@@ -54,7 +54,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     defaultPermissionMode: 'default',
     supportsImages: false,
     supportsFiles: false,
-    supportsAbort: false,
+    supportsAbort: true,
     supportsPermissionRequests: false,
     supportsTokenUsage: false,
     supportsEffort: false,

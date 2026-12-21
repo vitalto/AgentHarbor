@@ -25,5 +25,5 @@ export function readSelectedProvider(): LLMProvider {
 }
 
 export function writeSelectedProvider(provider: LLMProvider): void {
-  if (provider !== 'pi') writeUserPreference('selectedProvider', provider);
+  writeUserPreference('selectedProvider', provider);
 }

@@ -10,7 +10,6 @@ type PluginTabContentProps = {
   pluginName: string;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
-  onOpenSession?: (id: string) => void;
 };
 
 type PluginContext = {
@@ -50,7 +49,6 @@ export default function PluginTabContent({
   pluginName,
   selectedProject,
   selectedSession,
-  onOpenSession,
 }: PluginTabContentProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -62,8 +60,6 @@ export default function PluginTabContent({
   const contextRef = useRef<PluginContext>(buildContext(isDarkMode, selectedProject, selectedSession));
   const contextCallbacksRef = useRef<Set<(ctx: PluginContext) => void>>(new Set());
 
-  const openSessionRef = useRef(onOpenSession);
-  openSessionRef.current = onOpenSession;
   const moduleRef = useRef<any>(null);
 
   const plugin = plugins.find(p => p.name === pluginName);
@@ -114,47 +110,10 @@ export default function PluginTabContent({
             return () => contextCallbacks.delete(cb);
           },
 
-          async providerModels(provider: LLMProvider) {
-            const response = await api.providers.models(provider);
-            if (!response.ok) throw new Error('Cannot load provider models.');
-            return (await response.json()).data.models;
-          },
-
           async providerStatus(provider: LLMProvider) {
             const response = await api.providers.authStatus(provider);
             if (!response.ok) throw new Error('Cannot check provider availability.');
             return (await response.json()).data;
-          },
-
-          async launchSession(provider: LLMProvider, model: string) {
-            const project = contextRef.current.project;
-            if (!project || !openSessionRef.current) throw new Error('Select a project first.');
-            const response = await api.providers.createSession({
-              provider, projectPath: project.path, model, initialMessage: provider === 'pi' ? 'Pi ' + model : undefined,
-            });
-            const payload = await response.json();
-            if (!response.ok) throw new Error(payload.error?.message ?? payload.message ?? 'Cannot create the session.');
-            openSessionRef.current(payload.data.sessionId);
-          },
-
-          async resumeSession(provider: LLMProvider, model: string) {
-            const session = contextRef.current.session;
-            if (session?.provider !== provider || !openSessionRef.current) throw new Error('Select a matching session.');
-            const response = await api.providers.setSessionActiveModel(provider, session.id, model);
-            const payload = await response.json();
-            if (!response.ok) throw new Error(payload.error?.message ?? payload.message ?? 'Cannot select the profile.');
-            openSessionRef.current(session.id);
-          },
-
-          async providerSessionStatus(provider: LLMProvider, sessionId: string) {
-            const [selection, windows] = await Promise.all([
-              api.providers.sessionActiveModel(provider, sessionId),
-              api.providers.agentWindows(),
-            ]);
-            if (!selection.ok || !windows.ok) throw new Error('Cannot read the session status.');
-            const active = (await windows.json()).data as Array<{ sessionId: string }>;
-            const selected = (await selection.json()).data;
-            return { model: selected.source === 'default' ? '' : selected.model, live: active.some(window => window.sessionId === sessionId) };
           },
 
           async downloadPiTranscript() {
@@ -168,21 +127,6 @@ export default function PluginTabContent({
             link.download = session.id + '.pi.jsonl';
             link.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
-          },
-
-          async stopSession() {
-            const session = contextRef.current.session;
-            if (!session) throw new Error('Select a session first.');
-            const response = await api.providers.closeAgentWindow(session.id);
-            if (!response.ok) {
-              const payload = await response.json();
-              throw new Error(payload.error?.message ?? payload.message ?? 'Cannot stop the terminal.');
-            }
-          },
-
-          openSession() {
-            const session = contextRef.current.session;
-            if (session) openSessionRef.current?.(session.id);
           },
 
           async rpc(method: string, path: string, body?: unknown): Promise<unknown> {

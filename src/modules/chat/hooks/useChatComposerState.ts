@@ -875,9 +875,11 @@ export function useChatComposerState({
             provider,
             projectPath: resolvedProjectPath,
             initialMessage: messageContent,
+            ...(provider === 'pi' && { model: currentProviderModel || undefined }),
           });
           if (!response.ok) {
-            throw new Error(`Failed to create session (${response.status})`);
+            const error = await response.json().catch(() => null);
+            throw new Error(error?.error?.message || `Failed to create session (${response.status})`);
           }
           const body = await response.json();
           targetSessionId = body?.data?.sessionId || null;
@@ -1003,6 +1005,7 @@ export function useChatComposerState({
       attachedFiles,
       buildSendOptions,
       currentSessionId,
+      currentProviderModel,
       editingAnchorId,
       executeCommand,
       isLoading,

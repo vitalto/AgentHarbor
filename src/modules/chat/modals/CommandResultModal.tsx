@@ -298,7 +298,7 @@ function ModelsContent({
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
         setSelectionNotice(currentProvider === 'pi'
-          ? `Profile ${result.model} saved. Open the Pi terminal to continue.`
+          ? `Profile ${result.model} saved for this session.`
           : currentProvider === 'opencode'
             ? `OpenCode selected ${result.model}.`
             : `This session switches to ${result.model} with your next message.`);

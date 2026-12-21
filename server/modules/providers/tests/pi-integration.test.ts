@@ -10,12 +10,17 @@ import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchroni
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 
-test('Pi catalog follows launcher profiles and requires an explicit selection', () => {
+test('Pi catalog follows launcher profiles and defaults to Agent when available', () => {
   const inventory = { profiles: ['Fast', 'NewProfile'].map(id => ({ id, model: id, context: 32768, slots: 1, lan: false, available: true })), contextMode: false, installed: true, busy: false };
   assert.deepEqual(piCatalog(inventory).OPTIONS.map(option => option.value), ['Fast', 'NewProfile']);
   assert.deepEqual(piCatalog({ ...inventory, contextMode: true }).OPTIONS.map(option => option.value),
     ['Fast', 'Fast+context', 'NewProfile', 'NewProfile+context']);
   assert.equal(piCatalog(inventory).DEFAULT, '');
+  const agent = { ...inventory.profiles[0], id: 'Agent', context: 262144, slots: 2 };
+  const catalog = piCatalog({ ...inventory, profiles: [agent, ...inventory.profiles], contextMode: true });
+  assert.equal(catalog.DEFAULT, 'Agent');
+  assert.match(catalog.OPTIONS[0].description ?? '', /everyday coding.*262,144 tokens.*2 Basalt slots/);
+  assert.match(catalog.OPTIONS[1].description ?? '', /Context Mode helps manage large tool output/);
   assert.throws(() => piSessionFile('../another-session'), /Invalid Pi session id/);
 });
 

@@ -44,7 +44,8 @@ async function startWindow(id: string) {
   // Use the same argument quoting as the other Windows providers.
   const keepStartupError = '"$@"; result=$?; if [ "$result" -ne 0 ]; then printf "\nPi exited (%s). Press Enter to close this window.\n" "$result"; read -r ignored; fi';
   const command = 'exec ' + ['/bin/sh', '-c', keepStartupError, 'pi', ...args].map(quoteForShell).join(' ');
-  await rm(file + '.live.json', { force: true });
+  const status = file + '.live.json';
+  await Promise.all([rm(status, { force: true }), rm(status + '.request.json', { force: true })]);
   const pane = await tmuxService.newWindow({ cwd, name: windowName(id), command });
   await tmuxService.setWindowOption(pane.windowId, '@ah-pi-slot', id);
   if (!session.model) sessionsDb.setSessionModel(id, model);
@@ -60,15 +61,6 @@ export const piTerminal = {
       starting.set(id, pending);
     }
     return pending;
-  },
-
-  async openViewer(id: string, start: boolean): Promise<AgentPane> {
-    if (start) return this.ensure(id);
-    const pane = await findWindow(id);
-    if (pane) return pane;
-    throw new AppError('Open Pi from its session or use Reconnect to start the terminal.', {
-      code: 'PI_START_REQUIRED', statusCode: 409,
-    });
   },
 
   async newConversation(id: string): Promise<string> {
