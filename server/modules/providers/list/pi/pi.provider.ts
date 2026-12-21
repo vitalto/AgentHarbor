@@ -26,6 +26,7 @@ export class PiProvider extends AbstractProvider {
         const status = await inspectPi();
         return {
           ...base, installed: status.installed, authenticated: status.installed, localBackendBusy: status.busy,
+          localBackendShared: status.shared,
           ...(!status.installed && { error: 'The LocalAgentLab Pi SDK is unavailable.' }),
         };
       } catch {

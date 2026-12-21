@@ -31,6 +31,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "codex", name: "OpenAI Codex" },
   { id: "opencode", name: LLM_PROVIDER_NAMES.opencode },
   { id: "antigravity", name: "Google Antigravity" },
+  { id: "pi", name: "Pi · Basalt" },
 ];
 
 const MOD_KEY =

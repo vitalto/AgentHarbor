@@ -32,6 +32,7 @@ export function mount(container, host) {
   let working = false;
   let available = new Set();
   let backendBusy = false;
+  let sharedBackend;
   let currentModel = '';
   let live = false;
   let refreshId = 0;
@@ -43,7 +44,8 @@ export function mount(container, host) {
     select.disabled = working || available.size === 0;
     contextMode.disabled = select.disabled || !available.has(select.value + '+context');
     if (contextMode.disabled && !working) contextMode.checked = false;
-    start.disabled = working || !hasProject || backendBusy || !available.has(model());
+    const conflict = sharedBackend && sharedBackend.profile !== select.value;
+    start.disabled = working || !hasProject || backendBusy || conflict || !available.has(model());
     resume.hidden = !selectedPi;
     resume.disabled = working || (!live && backendBusy) || (!currentModel && !available.has(model()));
     stop.hidden = !selectedPi || !live;
@@ -68,15 +70,18 @@ export function mount(container, host) {
       currentModel = selected?.model || '';
       live = Boolean(selected?.live);
       backendBusy = runtime.localBackendBusy;
+      sharedBackend = runtime.localBackendShared;
       available = new Set(catalog.OPTIONS.map(option => option.value));
       const prior = select.value;
       select.replaceChildren(new Option('Choose a profile', ''));
       for (const option of catalog.OPTIONS) {
         if (!option.value.endsWith('+context')) select.add(new Option(option.label, option.value));
       }
-      if (available.has(prior)) select.value = prior;
+      select.value = available.has(prior) ? prior : (sharedBackend?.profile || catalog.DEFAULT || '');
       status.textContent = runtime.error || (!hasProject ? 'Select a project to use Pi.'
         : backendBusy ? 'The local backend is busy. Stop the Pi terminal or other la session before starting another.'
+        : sharedBackend ? 'Shared Basalt ' + sharedBackend.profile + ' · ' + sharedBackend.phase
+          + '. Connected: ' + sharedBackend.users.join(', ')
         : currentModel ? 'Selected session profile: ' + currentModel + '. To change it, start a separate Pi session.'
         : 'Choose a profile to start. Saved sessions keep their own history.');
     } catch (error) {

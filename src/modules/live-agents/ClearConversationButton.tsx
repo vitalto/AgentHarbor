@@ -15,6 +15,7 @@ type ClearConversationButtonProps = {
 export default function ClearConversationButton({ agent }: ClearConversationButtonProps) {
   const { clearConversation } = useAgentWindows();
   const navigate = useNavigate();
+  const isPi = agent.provider === 'pi';
   const [phase, setPhase] = useState<'idle' | 'clearing'>('idle');
   const [error, setError] = useState<string | null>(null);
 
@@ -35,13 +36,13 @@ export default function ClearConversationButton({ agent }: ClearConversationButt
     <span className="relative inline-flex shrink-0">
       <button
         type="button"
-        aria-label="Clear: start a new conversation in this Claude window"
-        title="Clear (/clear): start a new conversation in this window; this one stays in history"
+        aria-label={isPi ? "Новый диалог" : "Clear: start a new conversation in this Claude window"}
+        title={isPi ? "Новый диалог Pi (/new)" : "Clear (/clear): start a new conversation in this window; this one stays in history"}
         disabled={phase === 'clearing'}
         onClick={() => void clear()}
         className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:animate-pulse disabled:opacity-50"
       >
-        <Eraser className="h-3.5 w-3.5" />
+        {isPi ? "Новый диалог" : <Eraser className="h-3.5 w-3.5" />}
       </button>
       {error && (
         <button

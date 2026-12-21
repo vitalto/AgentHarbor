@@ -11,7 +11,7 @@ import { providerModelsService } from '@/modules/providers/services/provider-mod
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 
 test('Pi catalog follows launcher profiles and requires an explicit selection', () => {
-  const inventory = { profiles: ['Fast', 'NewProfile'], contextMode: false, installed: true, busy: false };
+  const inventory = { profiles: ['Fast', 'NewProfile'].map(id => ({ id, model: id, context: 32768, slots: 1, lan: false, available: true })), contextMode: false, installed: true, busy: false };
   assert.deepEqual(piCatalog(inventory).OPTIONS.map(option => option.value), ['Fast', 'NewProfile']);
   assert.deepEqual(piCatalog({ ...inventory, contextMode: true }).OPTIONS.map(option => option.value),
     ['Fast', 'Fast+context', 'NewProfile', 'NewProfile+context']);

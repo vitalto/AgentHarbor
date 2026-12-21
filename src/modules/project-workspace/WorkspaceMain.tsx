@@ -160,7 +160,12 @@ function WorkspaceMain({
                 ws={ws}
                 sendMessage={sendMessage}
                 onFileOpen={handleFileOpen}
-                onOpenTerminal={() => {
+                onOpenTerminal={(id) => {
+                  if (id && selectedSession?.id !== id) {
+                    setTerminalSessionId(id);
+                    onNavigateToSession(id);
+                    return;
+                  }
                   setExplicitTerminalId(selectedSession?.id ?? null);
                   setActiveTab('shell');
                 }}

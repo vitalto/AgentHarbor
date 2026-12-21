@@ -562,7 +562,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
     sessionId?: string | null,
   ) => {
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    if (targetProvider !== 'pi' && (!normalizedSessionId || targetProvider !== 'opencode')) setStoredProviderModel(targetProvider, model);
+    if (!normalizedSessionId || (targetProvider !== 'pi' && targetProvider !== 'opencode')) setStoredProviderModel(targetProvider, model);
     if (!normalizedSessionId) {
       return { scope: 'default' as const, model };
     }

@@ -153,7 +153,8 @@ export default function PluginTabContent({
             ]);
             if (!selection.ok || !windows.ok) throw new Error('Cannot read the session status.');
             const active = (await windows.json()).data as Array<{ sessionId: string }>;
-            return { model: (await selection.json()).data.model, live: active.some(window => window.sessionId === sessionId) };
+            const selected = (await selection.json()).data;
+            return { model: selected.source === 'default' ? '' : selected.model, live: active.some(window => window.sessionId === sessionId) };
           },
 
           async downloadPiTranscript() {

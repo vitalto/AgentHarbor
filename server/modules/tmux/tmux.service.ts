@@ -220,6 +220,10 @@ export function createTmuxService(options: { socketName?: string; session?: stri
     },
 
     /** A user option (`@name`) on the window: it lives as long as the window, across app restarts. */
+    async renameWindow(windowId: string, name: string): Promise<void> {
+      await run(['rename-window', '-t', windowId, name]);
+    },
+
     async setWindowOption(windowId: string, name: string, value: string): Promise<void> {
       await run(['set-option', '-w', '-t', windowId, name, value]);
     },

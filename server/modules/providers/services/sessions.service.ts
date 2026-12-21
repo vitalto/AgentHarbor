@@ -1005,7 +1005,11 @@ export const sessionsService = {
     try {
       if (current.provider === 'opencode') throw new AgentWindowError('Start a new OpenCode session to retain this conversation.');
       if (current.provider === 'antigravity') throw new AgentWindowError('Start a new Antigravity session to keep this conversation in history.');
-      if (current.provider === 'pi') throw new AgentWindowError('Create a separate Pi session from the Pi panel.');
+      if (current.provider === 'pi') {
+        const newId = await piTerminal.newConversation(sessionId);
+        await broadcastSessionUpserted(newId);
+        return { sessionId: newId };
+      }
       if (current.provider === 'codex') {
         throw new AgentWindowError('Start a new Codex session to keep this conversation in history.');
       }

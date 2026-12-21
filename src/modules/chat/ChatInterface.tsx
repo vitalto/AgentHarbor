@@ -51,7 +51,7 @@ type ChatInterfaceProps = {
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
-  onOpenTerminal?: () => void;
+  onOpenTerminal?: (sessionId?: string) => void;
   onNavigateToSession?: (targetSessionId: string, options?: SessionNavigationOptions) => void;
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings?: () => void;
@@ -88,6 +88,8 @@ function ChatInterface({
   const { handleTuiEvent, getTuiState } = useTuiSessionState();
   const { findWindow, moveToTmux, clearConversation } = useAgentWindows();
   const navigate = useNavigate();
+  // Tracks the explicit Pi launch while the standard session gateway allocates an id.
+  const [piLaunch, setPiLaunch] = useState('idle');
   // Set when a send was held back because the session runs outside tmux; cleared once it is moved or sent.
   const [hasMessageAwaitingMove, setHasMessageAwaitingMove] = useState(false);
   const sendAfterMoveRef = useRef(false);
@@ -618,15 +620,41 @@ function ChatInterface({
           )}
           </div>
 
-          {provider === 'pi' && viewedSessionId ? (
+          {provider === 'pi' ? (
             <div className="flex flex-wrap items-center gap-2 border-t border-border p-3">
-              <button type="button" className="rounded border border-border px-3 py-1.5" onClick={onOpenTerminal}>Open Pi terminal</button>
-              {!currentProviderModel && <button type="button" className="rounded border border-border px-3 py-1.5" onClick={showModelsModal}>Choose Pi profile</button>}
+              <button type="button" className="rounded border border-border px-3 py-1.5" disabled={piLaunch === 'starting'}
+                onClick={async () => {
+                  if (viewedSessionId) { onOpenTerminal?.(viewedSessionId); return; }
+                  if (!selectedProject || !onOpenTerminal) return;
+                  setPiLaunch('starting');
+                  try {
+                    const model = currentProviderModel || providerModelCatalog.pi?.DEFAULT;
+                    const projectPath = selectedProject.fullPath || selectedProject.path || '';
+                    const response = await api.providers.createSession({
+                      provider: 'pi', projectPath, model, initialMessage: 'Pi ' + (model || 'Agent'),
+                    });
+                    const payload = await response.json();
+                    if (!response.ok || !payload.data?.sessionId) throw Error(payload.error?.message || 'Cannot create Pi session.');
+                    const terminal = await api.providers.openAgentWindow(payload.data.sessionId);
+                    if (!terminal.ok) {
+                      const details = await terminal.json();
+                      throw Error(details.error?.message || 'Cannot open Pi terminal.');
+                    }
+                    setPiLaunch('idle');
+                    onOpenTerminal(payload.data.sessionId);
+                  } catch (error) {
+                    setPiLaunch(error instanceof Error ? error.message : 'Cannot open Pi terminal.');
+                  }
+                }}>{piLaunch === 'starting' ? 'Starting Pi…' : viewedSessionId ? 'Open Pi terminal' : 'Start Pi terminal'}</button>
+              {!viewedSessionId && <button type="button" className="rounded border border-border px-3 py-1.5" onClick={showModelsModal}>
+                {currentProviderModel || 'Choose Pi profile'}
+              </button>}
+              {piLaunch !== 'idle' && piLaunch !== 'starting' && <span role="alert">{piLaunch}</span>}
             </div>
           ) : <ChatComposer
           tuiPrompt={viewedTui.prompt}
           onCloseCodexQuestion={() => focusCodexQuestions('back')}
-          onOpenTerminal={onOpenTerminal}
+          onOpenTerminal={() => onOpenTerminal?.()}
           tuiAutoAnswerAt={viewedTui.autoAnswerAt}
           onTuiChoose={chooseTuiOption}
           onTuiKey={pressTuiKey}

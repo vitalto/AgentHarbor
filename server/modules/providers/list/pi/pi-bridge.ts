@@ -26,7 +26,7 @@ let stagedBridge: Promise<string> | undefined;
 
 function stageWindowsBridge(bin: string): Promise<string> {
   stagedBridge ??= (async () => {
-    const files = ['agentharbor-pi.ps1', 'agentharbor-pi-preload.cjs'];
+    const files = ['agentharbor-pi.ps1', 'agentharbor-pi-preload.cjs', 'agentharbor-pi-session.ts'];
     const contents = await Promise.all(files.map(file => readFile(path.join(bin, file))));
     const hash = createHash('sha256');
     for (const content of contents) hash.update(content).update('\0');
@@ -70,7 +70,11 @@ async function bridgeArguments(): Promise<string[]> {
   return ['-NoProfile', '-NonInteractive', '-File', script, '-Launcher', await windowsPath(launcher)];
 }
 
-type Inventory = { profiles: string[]; installed: boolean; contextMode: boolean; busy: boolean };
+type Inventory = {
+  profiles: Array<{ id: string; model: string; context: number; slots: number; lan: boolean; available: boolean }>;
+  installed: boolean; contextMode: boolean; busy: boolean;
+  shared?: { profile: string; phase: string; users: string[] };
+};
 
 let inventoryRequest: Promise<Inventory> | undefined;
 let cachedInventory: { inventory: Inventory; expires: number } | undefined;
@@ -85,7 +89,7 @@ export function inspectPi(refresh = false): Promise<Inventory> {
     const { stdout } = await execute(pwsh, [...await bridgeArguments(), '-Inspect'], { timeout: 12000 });
     const inventory = JSON.parse(stdout) as Inventory;
     if (!Array.isArray(inventory.profiles) || !inventory.profiles.length
-        || !inventory.profiles.every(profile => /^[A-Za-z][A-Za-z0-9]*$/.test(profile))) {
+        || !inventory.profiles.every(profile => /^[A-Za-z][A-Za-z0-9]*$/.test(profile.id))) {
       throw Error('The LocalAgentLab launcher did not supply a valid profile allowlist.');
     }
     cachedInventory = { inventory, expires: Date.now() + 10000 };
@@ -97,11 +101,15 @@ export function inspectPi(refresh = false): Promise<Inventory> {
 /** Resolves the model picker options and preserves the explicit Context Mode choice in session metadata. */
 export function piCatalog(inventory: Inventory): ProviderModelsDefinition {
   return {
-    DEFAULT: '',
-    OPTIONS: inventory.installed ? inventory.profiles.flatMap(profile => [
-      { value: profile, label: profile },
-      ...(inventory.contextMode ? [{ value: profile + CONTEXT_MODE, label: profile + ' · Context Mode' }] : []),
-    ]) : [],
+    DEFAULT: inventory.installed && inventory.profiles.some(profile => profile.id === 'Agent' && profile.available) ? 'Agent' : '',
+    OPTIONS: inventory.installed ? inventory.profiles.filter(profile => profile.available).flatMap(profile => {
+      const label = `${profile.id} · ${profile.model} · ${profile.lan ? '2 GPU' : '1 GPU'}`;
+      const description = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt slot(s)`;
+      return [
+        { value: profile.id, label, description },
+        ...(inventory.contextMode ? [{ value: profile.id + CONTEXT_MODE, label: label + ' · Context Mode', description }] : []),
+      ];
+    }) : [],
   };
 }
 
@@ -117,6 +125,12 @@ export async function piLaunchArguments(model: string, projectPath: string, sess
   if (!piCatalog(inventory).OPTIONS.some(option => option.value === model)) {
     throw Error('Choose an available Pi profile before opening the terminal.');
   }
+  const profile = model.replace(/\+context$/, '');
+  if (inventory.shared && inventory.shared.profile !== profile) {
+    throw new AppError(`Basalt ${inventory.shared.profile} is in use by ${inventory.shared.users.join(', ')}.`, {
+      code: 'PI_PROFILE_IN_USE', statusCode: 409,
+    });
+  }
   if (inventory.busy) {
     throw new AppError('LocalAgentLab or another backend is using port 8640. Stop it and retry.', {
       code: 'PI_BACKEND_BUSY', statusCode: 409,
@@ -125,9 +139,8 @@ export async function piLaunchArguments(model: string, projectPath: string, sess
   const workspace = await windowsPath(projectPath);
   if (!/^[A-Za-z]:[\\/]/.test(workspace)) throw Error('Pi projects must be on a Windows drive mounted in WSL.');
   const contextMode = model.endsWith(CONTEXT_MODE);
-  const profile = contextMode ? model.slice(0, -CONTEXT_MODE.length) : model;
   const args = [...await bridgeArguments(), '-Profile', profile, '-Workspace', workspace,
-    '-SessionFile', await windowsPath(sessionFile)];
+    '-SessionFile', await windowsPath(sessionFile), '-SessionStatus', await windowsPath(sessionFile + '.live.json')];
   if (contextMode) args.push('-ContextMode');
   return [pwsh, ...args];
 }

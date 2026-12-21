@@ -5,7 +5,8 @@ param(
     [string]$Profile,
     [switch]$ContextMode,
     [string]$Workspace,
-    [string]$SessionFile
+    [string]$SessionFile,
+    [string]$SessionStatus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,8 @@ try {
     }
     $profiles = @($validateSet.PositionalArguments | ForEach-Object { $_.Value })
     if ($Inspect) {
+        $catalog = & $Launcher -SharedCatalog | ConvertFrom-Json
+        if (!$catalog.profiles) { throw "LocalAgentLab shared Basalt support is unavailable." }
         $mutex = $null
         try { $mutex = [Threading.Mutex]::OpenExisting('Local\LocalAgentLab.LocalModel') }
         catch [Threading.WaitHandleCannotBeOpenedException] {}
@@ -41,10 +44,11 @@ try {
         }
         $listening = @(Get-NetTCPConnection -LocalPort 8640 -State Listen -ErrorAction SilentlyContinue).Count -gt 0
         @{
-            profiles = $profiles
+            profiles = $catalog.profiles
+            shared = $catalog.shared
             contextMode = Test-Path 'C:/AI/envs/local-agent/node_modules/context-mode/pi/index.js' -PathType Leaf
             installed = Test-Path 'C:/AI/envs/local-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js' -PathType Leaf
-            busy = $locked -or $listening
+            busy = !$catalog.shared -and ($locked -or $listening)
         } | ConvertTo-Json -Compress
         exit
     }
@@ -52,10 +56,12 @@ try {
     if (!$Profile -or $Profile -cnotin $profiles) { throw 'Choose a profile from the LocalAgentLab allowlist.' }
     Set-Location -LiteralPath $Workspace
     $env:AH_PI_SESSION_FILE = $SessionFile
+    $env:AH_PI_SESSION_STATUS = $SessionStatus
+    $env:AH_PI_SESSION_EXTENSION = Join-Path $PSScriptRoot "agentharbor-pi-session.ts"
     $env:AH_PI_PREVIOUS_NODE_OPTIONS = $env:NODE_OPTIONS
     $preload = (Join-Path $PSScriptRoot 'agentharbor-pi-preload.cjs').Replace('\','/')
     $env:NODE_OPTIONS = "--require `"$preload`""
-    & $Launcher -Profile $Profile -ContextMode:$ContextMode
+    & $Launcher -Profile $Profile -ContextMode:$ContextMode -SharedBasalt
     exit $LASTEXITCODE
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

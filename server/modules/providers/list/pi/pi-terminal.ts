@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -11,6 +11,7 @@ import { quoteForShell, tmuxService, toLocalPath } from '@/modules/tmux/index.js
 import type { AgentPane } from '@/modules/tmux/index.js';
 import { AppError } from '@/shared/utils.js';
 
+const switching = new Set<string>();
 const starting = new Map<string, Promise<AgentPane>>();
 
 function windowName(id: string) {
@@ -28,13 +29,11 @@ async function startWindow(id: string) {
   }
   const existing = await findWindow(id);
   if (existing) return existing;
-  if (!session.model) {
-    throw new AppError('Choose a Pi profile before opening this session.', { code: 'PI_PROFILE_REQUIRED', statusCode: 409 });
-  }
+  const model = session.model || 'Agent';
   const file = piSessionFile(id);
   await mkdir(path.dirname(file), { recursive: true });
   const cwd = toLocalPath(session.project_path, { windowsClaude: process.platform !== 'win32' });
-  const args = await piLaunchArguments(session.model, cwd, file);
+  const args = await piLaunchArguments(model, cwd, file);
   if (session.jsonl_path && session.jsonl_path !== file) {
     // Preserve the imported transcript, including older formats Pi may migrate when opening a session.
     await copyFile(resolvePiTranscript(id, session.jsonl_path), file, constants.COPYFILE_EXCL).catch(error => {
@@ -45,7 +44,11 @@ async function startWindow(id: string) {
   // Use the same argument quoting as the other Windows providers.
   const keepStartupError = '"$@"; result=$?; if [ "$result" -ne 0 ]; then printf "\nPi exited (%s). Press Enter to close this window.\n" "$result"; read -r ignored; fi';
   const command = 'exec ' + ['/bin/sh', '-c', keepStartupError, 'pi', ...args].map(quoteForShell).join(' ');
-  return tmuxService.newWindow({ cwd, name: windowName(id), command });
+  await rm(file + '.live.json', { force: true });
+  const pane = await tmuxService.newWindow({ cwd, name: windowName(id), command });
+  await tmuxService.setWindowOption(pane.windowId, '@ah-pi-slot', id);
+  if (!session.model) sessionsDb.setSessionModel(id, model);
+  return pane;
 }
 
 /** Provider sessions and the Shell websocket share this persistent terminal. */
@@ -53,7 +56,6 @@ export const piTerminal = {
   ensure(id: string): Promise<AgentPane> {
     let pending = starting.get(id);
     if (!pending) {
-      if (starting.size) return Promise.reject(new Error('Another Pi terminal is starting. Retry after it settles.'));
       pending = startWindow(id).finally(() => starting.delete(id));
       starting.set(id, pending);
     }
@@ -67,6 +69,44 @@ export const piTerminal = {
     throw new AppError('Open Pi from its session or use Reconnect to start the terminal.', {
       code: 'PI_START_REQUIRED', statusCode: 409,
     });
+  },
+
+  async newConversation(id: string): Promise<string> {
+    const pane = await findWindow(id);
+    const previous = sessionsDb.getSessionById(id);
+    if (!pane || previous?.provider !== 'pi' || !previous.model || !previous.project_path) throw Error('Open the Pi terminal first.');
+    const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
+    if (!slot || switching.has(slot)) throw Error('Pi is already switching conversations.');
+    const root = path.dirname(piSessionFile(slot));
+    const statusPath = piSessionFile(slot) + '.live.json';
+    const readSelection = async () => JSON.parse(await readFile(statusPath, 'utf8')) as {
+      id: string; busy: boolean; file: string; timestamp: string;
+    };
+    switching.add(slot);
+    try {
+      const current = await readSelection();
+      if (current.busy) throw Error('Wait for Pi to finish its turn before starting a new dialogue.');
+      await tmuxService.sendKeys(pane.paneId, ['C-a', 'C-k']);
+      await tmuxService.pasteText(pane.paneId, '/new');
+      await tmuxService.sendKeys(pane.paneId, ['Enter']);
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const next = await readSelection();
+        if (next.id !== current.id) {
+          const file = toLocalPath(next.file, { windowsClaude: process.platform !== 'win32' });
+          if (path.dirname(file) !== root || !file.endsWith('.jsonl')) throw Error('Unexpected Pi transcript path.');
+          piSessionFile(next.id);
+          const newId = sessionsDb.createSession(next.id, 'pi', previous.project_path,
+            'Новый диалог Pi', next.timestamp, next.timestamp, file);
+          sessionsDb.setSessionModel(newId, previous.model);
+          await tmuxService.renameWindow(pane.windowId, windowName(newId));
+          return newId;
+        }
+        await delay(250);
+      }
+      throw Error('Pi did not report a new dialogue. Check its terminal.');
+    } finally {
+      switching.delete(slot);
+    }
   },
 
   async close(id: string): Promise<boolean> {
