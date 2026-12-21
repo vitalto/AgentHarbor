@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -104,7 +104,23 @@ export const piTerminal = {
   async close(id: string): Promise<boolean> {
     const pane = await (starting.get(id) ?? findWindow(id));
     if (!pane) return false;
-    await tmuxService.sendKeys(pane.paneId, ['Escape', 'C-c', 'C-d']);
+    const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
+    const ready = slot && await stat(piSessionFile(slot) + '.live.json').then(() => true, () => false);
+    try {
+      await tmuxService.sendKeys(pane.paneId, ['Escape']);
+      // Pi buffers a lone Escape for up to 100 ms on a remote terminal to distinguish Alt chords.
+      await delay(120);
+      await tmuxService.sendKeys(pane.paneId, ['C-c']);
+      if (ready) {
+        await tmuxService.pasteText(pane.paneId, '/quit');
+        await tmuxService.sendKeys(pane.paneId, ['Enter']);
+      } else {
+        await tmuxService.sendKeys(pane.paneId, ['C-d']);
+      }
+    } catch (error) {
+      if (await findWindow(id)) throw error;
+      return true;
+    }
     // Give the launcher its normal finally block so it can release its model and laptop worker.
     for (let attempt = 0; attempt < 30; attempt++) {
       if (!(await findWindow(id))) return true;

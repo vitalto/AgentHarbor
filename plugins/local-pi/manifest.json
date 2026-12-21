@@ -1,7 +1,7 @@
 {
   "name": "local-pi",
   "displayName": "Pi",
-  "description": "Choose a LocalAgentLab profile and open the Pi terminal in this project.",
+  "description": "View LocalAgentLab Basalt status and download the selected Pi transcript.",
   "version": "0.1.0",
   "type": "module",
   "slot": "tab",
