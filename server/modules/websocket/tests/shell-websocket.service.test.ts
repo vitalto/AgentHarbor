@@ -55,7 +55,7 @@ function pane(windowId: string, windowName: string, overrides: Partial<AgentPane
 type SpawnCall = { file: string; args: string[]; options: { cols?: number; rows?: number; cwd?: string; env?: NodeJS.ProcessEnv } };
 
 function createHarness(overrides: {
-  ensureAgentWindow?: (appSessionId: string) => Promise<PaneSession & { windowsCodexPaneId?: string }>;
+  ensureAgentWindow?: (appSessionId: string) => Promise<PaneSession & { isolatedViewer?: boolean; windowsCodexPaneId?: string }>;
   hasSession?: boolean;
   panes?: AgentPane[];
   viewers?: number;
@@ -180,6 +180,28 @@ test('a session terminal attaches a grouped tmux viewer to the session window', 
     if (previousTmux === undefined) delete process.env.TMUX; else process.env.TMUX = previousTmux;
     if (previousTmuxPane === undefined) delete process.env.TMUX_PANE; else process.env.TMUX_PANE = previousTmuxPane;
   }
+});
+
+test('the isolated viewer links after the placeholder regardless of tmux base-index', async () => {
+  const { socket, spawns } = createHarness({
+    ensureAgentWindow: async () => ({
+      pane: pane('@5', 'ah-pi-app'), isolatedViewer: true, providerSessionId: 'native',
+      transcriptPath: null, cwd: '/work', registered: true,
+    }),
+  });
+  socket.emit('message', JSON.stringify({ type: 'init', sessionId: 'app' }));
+  await settle();
+
+  const [spawn] = spawns;
+  const viewer = spawn.args[4];
+  assert.match(viewer, /^ah-v-[0-9a-f]+$/);
+  assert.deepEqual(spawn.args, [
+    '-u', 'new-session', '-d', '-s', viewer, '-n', 'placeholder',
+    ';', 'link-window', '-a', '-s', '@5', '-t', viewer + ':placeholder',
+    ';', 'unlink-window', '-k', '-t', viewer + ':placeholder',
+    ';', 'set-option', '-t', viewer, 'destroy-unattached', 'on',
+    ';', 'attach-session', '-t', viewer,
+  ]);
 });
 
 test('the viewer never inherits TMUX (nested tmux refuses to start)', async () => {

@@ -117,9 +117,10 @@ function buildViewerArgs(gateway: ShellTmuxGateway, windowId: string, viewerName
   if (isolatedViewer) {
     // When Pi exits, the viewer must exit with it. A grouped viewer would fall back
     // to another window in the managed session and could send keystrokes to it.
+    // Link beside the placeholder so its base-index does not matter.
     return [
       '-u', ...gateway.socketArgs(), 'new-session', '-d', '-s', viewerName, '-n', 'placeholder',
-      ';', 'link-window', '-s', windowId, '-t', viewerName + ':1',
+      ';', 'link-window', '-a', '-s', windowId, '-t', viewerName + ':placeholder',
       ';', 'unlink-window', '-k', '-t', viewerName + ':placeholder',
       ';', 'set-option', '-t', viewerName, 'destroy-unattached', 'on',
       ';', 'attach-session', '-t', viewerName,

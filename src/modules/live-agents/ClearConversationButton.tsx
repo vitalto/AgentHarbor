@@ -9,8 +9,8 @@ type ClearConversationButtonProps = {
 };
 
 /**
- * `/clear` for the session's Claude window: the same process starts a fresh
- * conversation (the old one stays in history) and the chat moves to it.
+ * Used by the workspace title to start a new conversation in the live terminal
+ * and navigate to it while keeping the previous dialogue in history.
  */
 export default function ClearConversationButton({ agent }: ClearConversationButtonProps) {
   const { clearConversation } = useAgentWindows();
@@ -42,7 +42,7 @@ export default function ClearConversationButton({ agent }: ClearConversationButt
         onClick={() => void clear()}
         className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:animate-pulse disabled:opacity-50"
       >
-        {isPi ? "Новый диалог" : <Eraser className="h-3.5 w-3.5" />}
+        <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
       {error && (
         <button
