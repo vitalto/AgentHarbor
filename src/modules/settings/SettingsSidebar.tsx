@@ -2,7 +2,7 @@ import { Bell, Bot, GitBranch, Info, Key, Palette, Puzzle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/utils';
-import { PillBar, Pill, ScrollableTabs } from '@/shared/ui';
+import { PillBar, Pill } from '@/shared/ui';
 import type { SettingsMainTab } from '@/shared/types';
 
 type SettingsSidebarProps = {
@@ -58,28 +58,26 @@ export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebar
         </nav>
       </aside>
 
-      <nav aria-label={t('title')} className="flex-shrink-0 border-b border-border py-2 md:hidden">
-        <ScrollableTabs activeItem={activeTab}>
-          <PillBar className="min-w-max whitespace-nowrap">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
+      {/* Mobile horizontal nav — pill bar */}
+      <div className="flex-shrink-0 border-b border-border px-3 py-2 md:hidden">
+        <PillBar className="scrollbar-hide w-full overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
 
-              return (
-                <Pill
-                  key={item.id}
-                  aria-current={isActive ? 'true' : undefined}
-                  isActive={isActive}
-                  onClick={() => onChange(item.id)}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t(item.labelKey)}
-                </Pill>
-              );
-            })}
-          </PillBar>
-        </ScrollableTabs>
-      </nav>
+            return (
+              <Pill
+                key={item.id}
+                isActive={activeTab === item.id}
+                onClick={() => onChange(item.id)}
+                className="flex-shrink-0"
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t(item.labelKey)}
+              </Pill>
+            );
+          })}
+        </PillBar>
+      </div>
     </>
   );
 }

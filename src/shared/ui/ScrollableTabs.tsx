@@ -8,10 +8,11 @@ type ScrollableTabsProps = {
   activeItem: string;
   children: ReactNode;
   className?: string;
+  viewportClassName?: string;
 };
 
 /** Keeps horizontal navigation reachable by touch, wheel, and arrow buttons in workspace and settings. */
-export function ScrollableTabs({ activeItem, children, className }: ScrollableTabsProps) {
+export function ScrollableTabs({ activeItem, children, className, viewportClassName }: ScrollableTabsProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   // Show the left arrow only while there are tabs to the left of the viewport.
@@ -87,6 +88,7 @@ export function ScrollableTabs({ activeItem, children, className }: ScrollableTa
         className={cn(
           'scrollbar-hide max-w-full touch-pan-x scroll-smooth overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]',
           hasOverflow ? 'px-10 scroll-px-10 sm:px-9 sm:scroll-px-9' : 'px-3 sm:pr-0',
+          viewportClassName,
         )}
       >
         {children}
