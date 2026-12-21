@@ -18,7 +18,7 @@ export default function sessionObserver(pi) {
     const header = ctx.sessionManager.getHeader();
     if (!file || !header || path.dirname(file) !== path.dirname(status)) return writes;
     const temp = status + '.' + process.pid + '.tmp';
-    const snapshot = JSON.stringify({ file, id: header.id, busy: busy || Boolean(pending), timestamp: header.timestamp, chat: true, request });
+    const snapshot = JSON.stringify({ file, id: header.id, busy: busy || Boolean(pending), timestamp: header.timestamp, chat: true, effortSelection: true, request });
     const write = writes.then(async () => {
       await writeFile(temp, snapshot);
       await rename(temp, status);
@@ -49,6 +49,16 @@ export default function sessionObserver(pi) {
       request = { id: next.id, phase: 'rejected', error: 'Pi is already working on a message in Shell.' };
       await publish(ctx);
       return;
+    }
+    if (next.effort) {
+      const previous = pi.getThinkingLevel();
+      pi.setThinkingLevel(next.effort);
+      if (pi.getThinkingLevel() !== next.effort) {
+        pi.setThinkingLevel(previous);
+        request = { id: next.id, phase: 'rejected', error: 'This Pi model does not support the selected reasoning effort.' };
+        await publish(ctx);
+        return;
+      }
     }
     pending = { ...next, deadline: Date.now() + 5_000 };
     // Use Pi's native submission path without replacing text in the Shell editor.

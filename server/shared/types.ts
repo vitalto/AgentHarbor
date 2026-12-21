@@ -953,7 +953,12 @@ export type ProviderAuthStatus = {
   /** Pi launch preflight detected a LocalAgentLab lock or an occupied local backend port. */
   localBackendBusy?: boolean;
   /** Basalt profile and currently attached Windows Pi launchers, when AgentHarbor owns the backend. */
-  localBackendShared?: { profile: string; phase: string; users: string[] };
+  localBackendShared?: {
+    profile: string;
+    phase: string;
+    users: string[];
+    settings?: { model: string; context: number; slots: number; lan: boolean };
+  };
   installed: boolean;
   provider: LLMProvider;
   authenticated: boolean;

@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { sessionsDb } from '@/modules/database/index.js';
 import { piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
 import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { createTranscriptTail, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
 import type { AgentPane } from '@/modules/tmux/index.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
@@ -14,6 +16,7 @@ type PiStatus = {
   file: string;
   busy: boolean;
   chat?: boolean;
+  effortSelection?: boolean;
   request?: { id: string; phase: 'running' | 'settled' | 'rejected'; aborted?: boolean; error?: string };
 };
 
@@ -63,6 +66,12 @@ export const piRuntime: IProviderRuntime = {
     const base = { provider: 'pi' as const, sessionId };
     try {
       if (options.attachments?.length) throw new Error('Pi Chat does not support attachments.');
+      const selectedEffort = typeof options.effort === 'string' ? options.effort.trim() : undefined;
+      const sessionEffort = selectedEffort || sessionsDb.getSessionById(sessionId)?.effort;
+      const effort = sessionEffort === 'default' ? undefined : sessionEffort || undefined;
+      if (effort && !providerCapabilitiesService.getProviderCapabilities('pi').effortLevels.includes(effort)) {
+        throw new Error('Choose an available Pi reasoning effort.');
+      }
       const pane = await piTerminal.ensure(sessionId);
       const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
       if (!slot) throw new Error('The Pi terminal is unavailable.');
@@ -88,6 +97,7 @@ export const piRuntime: IProviderRuntime = {
       if (!current) throw new Error('Pi did not finish starting. Check Shell for details.');
       if (!current.chat) throw new Error('Close this Pi terminal and reopen the session to enable Chat.');
       if (current.busy) throw new Error('Pi is already working on a message in Shell.');
+      if (effort && !current.effortSelection) throw new Error('Reopen the Pi terminal to apply a reasoning effort from Chat.');
 
       const inbox = statusFile + '.request.json';
       const nativeId = current.id;
@@ -96,7 +106,7 @@ export const piRuntime: IProviderRuntime = {
       const tail = createTranscriptTail(toLocalPath(current.file, { windowsClaude: process.platform !== 'win32' }));
       await tail.poll();
       const acceptanceDeadline = Date.now() + 20_000;
-      await writeRequest(inbox, { ...request, prompt: command, expiresAt: acceptanceDeadline });
+      await writeRequest(inbox, { ...request, prompt: command, effort, expiresAt: acceptanceDeadline });
       let acknowledged = false;
       let interruptSent = false;
       let interrupted = false;
@@ -108,6 +118,7 @@ export const piRuntime: IProviderRuntime = {
         if (receipt?.phase === 'rejected') throw new Error(receipt.error || 'Pi did not accept the message.');
         if (receipt && !acknowledged) {
           writer.setSessionId?.(nativeId);
+          if (selectedEffort) sessionsDb.setSessionEffort(sessionId, selectedEffort);
           options.onInputSubmitted?.();
           acknowledged = true;
         }

@@ -115,8 +115,8 @@ export default function App() {
         <UiPreferencesProvider>
         <AuthProvider>
           <WebSocketProvider>
-            <PluginsProvider>
-              <ProtectedRoute>
+            <ProtectedRoute>
+              <PluginsProvider>
                 <PushSubscriptionSync />
                 <Router basename={routerBasename}>
                   <Routes>
@@ -125,8 +125,8 @@ export default function App() {
                     <Route path="/plugins/:pluginName" element={<ProjectWorkspaceRoute />} />
                   </Routes>
                 </Router>
-              </ProtectedRoute>
-            </PluginsProvider>
+              </PluginsProvider>
+            </ProtectedRoute>
           </WebSocketProvider>
         </AuthProvider>
         </UiPreferencesProvider>

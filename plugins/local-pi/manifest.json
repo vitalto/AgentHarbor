@@ -4,6 +4,7 @@
   "description": "View LocalAgentLab Basalt status and download the selected Pi transcript.",
   "version": "0.1.0",
   "type": "module",
-  "slot": "tab",
+  "slot": "both",
+  "icon": "icon.svg",
   "entry": "index.js"
 }

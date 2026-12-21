@@ -25,8 +25,8 @@ function sanitizeRepoUrl(raw) {
 const ALLOWED_TYPES = ['react', 'module'];
 // "tab": a tab in every session's workspace, given the open project and session.
 // "app": a page of its own (/plugins/<name>) opened from the sidebar, for
-// plugins that show something global.
-const ALLOWED_SLOTS = ['tab', 'app'];
+// plugins that show something global. "both" supports a global page and a workspace tab.
+const ALLOWED_SLOTS = ['tab', 'app', 'both'];
 
 function isDirectory(candidate) {
   try {

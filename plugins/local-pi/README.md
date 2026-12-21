@@ -1,6 +1,6 @@
 # Local Pi plugin
 
-The Pi tab shows Windows Basalt status and lets you download the selected Pi session's original transcript. Use the standard Chat and Shell tabs to work with Pi.
+Open Pi from the app sidebar to see Windows Basalt status and active configuration. The Pi tab in a project also lets you download the selected session's original transcript. Use the standard Chat and Shell tabs to work with Pi.
 
 Install into the WSL account running AgentHarbor.
 
@@ -8,7 +8,7 @@ Install into the WSL account running AgentHarbor.
 ln -s /path/to/agentharbor/plugins/local-pi ~/.agentharbor/plugins/local-pi
 ```
 
-Open a Windows-drive project, select a Pi profile in the standard model picker, then send a message in Chat. AgentHarbor starts native Pi on the first send. Shell attaches to the same Pi process. Terminals using the same profile share its slots and FIFO queue. The last terminal releases the backend. An autonomous la launch retains exclusive ownership. Switch profiles by creating a separate session.
+Open a Windows-drive project, select a Pi profile in the standard model picker, then send a message in Chat. The reasoning effort selected in Chat applies on the next send. Default keeps the level already selected in Pi. AgentHarbor starts native Pi on the first send. Shell attaches to the same Pi process. Terminals using the same profile share its slots and FIFO queue. The last terminal releases the backend. An autonomous la launch retains exclusive ownership. Switch profiles by creating a separate session.
 
 Windows PowerShell 7 runs `D:/Develop/LocalAgentLab/tools/Start-LocalAgent.ps1`. The launcher must expose SharedCatalog and SharedBasalt from the LocalAgentLab shared-backend change. The Agent profile is the default. The native /new action keeps the terminal lease and switches the AgentHarbor conversation. When AgentHarbor is installed on the Linux filesystem, it copies the bridge scripts to `%LOCALAPPDATA%/AgentHarbor/pi-bridge` so Windows PowerShell can run them under its existing execution policy. The bridge invokes the launcher with a validated profile and adds an explicit Pi `--session` file to that process. The provider does not bind or forward port 8640.
 

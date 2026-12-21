@@ -37,3 +37,13 @@ test('uninstalling a symlinked plugin removes only the link', async () => {
   assert.equal(fs.existsSync(path.join(getPluginsDir(), 'bundled')), false);
   assert.equal(fs.existsSync(path.join(bundled, 'manifest.json')), true);
 });
+
+test('a plugin can expose both an app page and a workspace tab', () => {
+  const directory = path.join(getPluginsDir(), 'two-slots');
+  writePlugin(directory, 'two-slots');
+  fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({
+    name: 'two-slots', displayName: 'Two slots', entry: 'index.js', slot: 'both',
+  }));
+
+  assert.equal(scanPlugins().find((plugin) => plugin.name === 'two-slots')?.slot, 'both');
+});

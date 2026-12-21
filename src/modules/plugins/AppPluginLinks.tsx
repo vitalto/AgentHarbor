@@ -11,9 +11,8 @@ type AppPluginLinksProps = {
 
 /**
  * Rendered by the sidebar header and its collapsed rail: one button per enabled
- * plugin with slot "app", opening the plugin's own page at /plugins/<name>.
- * Such a plugin shows something global (not tied to a project or session), so
- * it lives beside the app-level actions instead of in each session's tab bar.
+ * plugin with an app page, opening it at /plugins/<name>.
+ * An app page shows global data independently of the current project or session.
  */
 export default function AppPluginLinks({ buttonClassName, iconClassName }: AppPluginLinksProps) {
   const { plugins } = usePlugins();
@@ -23,7 +22,7 @@ export default function AppPluginLinks({ buttonClassName, iconClassName }: AppPl
   return (
     <>
       {plugins
-        .filter((plugin) => plugin.enabled && plugin.slot === 'app')
+        .filter((plugin) => plugin.enabled && (plugin.slot === 'app' || plugin.slot === 'both'))
         .map((plugin) => {
           const isOpen = plugin.name === openPluginName;
           return (

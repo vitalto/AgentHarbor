@@ -376,6 +376,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       return null;
     }
 
+    if (provider === 'pi' && normalizedEffort !== 'default' && !readCustomModelEffortLevels(provider).includes(normalizedEffort)) {
+      throw new AppError('Choose an available Pi reasoning effort.', { code: 'INVALID_EFFORT', statusCode: 400 });
+    }
     sessions.setSessionEffort(normalizedSessionId, normalizedEffort);
     return {
       provider,

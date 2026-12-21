@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { getAgentConfig } from '@/modules/tmux/index.js';
 import type { ProviderModelsDefinition } from '@/shared/types.js';
 import { AppError, findApplicationRoot } from '@/shared/utils.js';
@@ -109,16 +110,21 @@ const profileUsage: Record<string, string> = {
 
 /** Resolves the model picker options and preserves the explicit Context Mode choice in session metadata. */
 export function piCatalog(inventory: Inventory): ProviderModelsDefinition {
+  const { effortLevels } = providerCapabilitiesService.getProviderCapabilities('pi');
   return {
     DEFAULT: inventory.installed && inventory.profiles.some(profile => profile.id === 'Agent' && profile.available) ? 'Agent' : '',
     OPTIONS: inventory.installed ? inventory.profiles.filter(profile => profile.available).flatMap(profile => {
       const label = `${profile.id} · ${profile.model} · ${profile.lan ? '2 GPU' : '1 GPU'}`;
       const resources = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt ${profile.slots === 1 ? 'slot' : 'slots'}`;
       const description = [profileUsage[profile.id], resources].filter(Boolean).join(' ');
+      // Basalt's Qwen4 encoder treats medium and high as the same level.
+      const effort = { values: effortLevels
+        .filter(value => value !== 'medium' || !profile.model.toLowerCase().startsWith('qwen4'))
+        .map(value => ({ value })) };
       return [
-        { value: profile.id, label, description },
+        { value: profile.id, label, description, effort },
         ...(inventory.contextMode ? [{ value: profile.id + CONTEXT_MODE, label: label + ' · Context Mode',
-          description: description + '. Context Mode helps manage large tool output.' }] : []),
+          description: description + '. Context Mode helps manage large tool output.', effort }] : []),
       ];
     }) : [],
   };

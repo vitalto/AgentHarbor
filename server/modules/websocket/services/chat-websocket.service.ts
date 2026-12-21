@@ -544,7 +544,7 @@ async function dispatchRun(
   if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
     providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
   }
-  if (provider !== 'opencode' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
+  if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
     providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
   }
 

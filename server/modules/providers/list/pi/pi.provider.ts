@@ -25,9 +25,13 @@ export class PiProvider extends AbstractProvider {
       const base = { provider: 'pi' as const, email: null, method: 'local' };
       try {
         const status = await inspectPi();
+        const activeProfile = status.profiles.find(profile => profile.id === status.shared?.profile);
+        const settings = activeProfile && {
+          model: activeProfile.model, context: activeProfile.context, slots: activeProfile.slots, lan: activeProfile.lan,
+        };
         return {
           ...base, installed: status.installed, authenticated: status.installed, localBackendBusy: status.busy,
-          localBackendShared: status.shared,
+          localBackendShared: status.shared && { ...status.shared, settings },
           ...(!status.installed && { error: 'The LocalAgentLab Pi SDK is unavailable.' }),
         };
       } catch {
