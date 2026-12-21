@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,10 +17,13 @@ test('Pi catalog follows launcher profiles and defaults to Agent when available'
   assert.deepEqual(piCatalog({ ...inventory, contextMode: true }).OPTIONS.map(option => option.value),
     ['Fast', 'Fast+context', 'NewProfile', 'NewProfile+context']);
   assert.equal(piCatalog(inventory).DEFAULT, '');
-  const agent = { ...inventory.profiles[0], id: 'Agent', model: 'qwen4-35b-a3b', context: 262144, slots: 2, defaultThinking: 'high' };
-  const muse = { ...inventory.profiles[0], id: 'MuseBasaltLan', model: 'muse-glimmer-1.5-basalt-lan', lan: true };
+  const agent = { ...inventory.profiles[0], id: 'Agent', model: 'qwen4-hletrd-stq4', quantization: 'STQ 4 bpw', context: 262144, slots: 2, defaultThinking: 'high' };
+  const muse = { ...inventory.profiles[0], id: 'MuseBasaltLan', model: 'muse-glimmer-1.5-basalt-lan', quantization: 'NVFP4', lan: true };
   const catalog = piCatalog({ ...inventory, profiles: [agent, muse, ...inventory.profiles], contextMode: true });
   assert.equal(catalog.DEFAULT, 'Agent');
+  assert.match(catalog.OPTIONS[0].label, /Agent · STQ 4 bpw · qwen4-hletrd-stq4/);
+  assert.match(catalog.OPTIONS[1].label, /STQ 4 bpw.*Context Mode/);
+  assert.match(catalog.OPTIONS[2].label, /MuseBasaltLan · NVFP4 ·/);
   assert.match(catalog.OPTIONS[0].description ?? '', /everyday coding.*262,144 tokens.*2 Basalt slots/);
   assert.match(catalog.OPTIONS[1].description ?? '', /Context Mode helps manage large tool output/);
   assert.deepEqual(catalog.OPTIONS[0].effort?.values.map(level => level.value), ['low', 'high']);
@@ -29,6 +33,54 @@ test('Pi catalog follows launcher profiles and defaults to Agent when available'
   assert.equal(catalog.OPTIONS[1].localProfile?.contextMode, true);
   assert.deepEqual(catalog.OPTIONS[2].effort?.values.map(level => level.value), ['low', 'medium', 'high']);
   assert.throws(() => piSessionFile('../another-session'), /Invalid Pi session id/);
+});
+
+test('Pi publishes the settled status after Windows temporarily locks the status file', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ah-pi-status-'));
+  const transcript = path.join(root, 'session.jsonl');
+  const status = transcript + '.live.json';
+  const previous = process.env.AH_PI_SESSION_STATUS;
+  const rename = fs.rename;
+  let blockedRenames = 0;
+  t.mock.method(fs, 'rename', async (source: string, destination: string) => {
+    if (destination === status && blockedRenames > 0) {
+      blockedRenames -= 1;
+      throw Object.assign(new Error('Windows sharing violation'), { code: 'EPERM' });
+    }
+    return rename(source, destination);
+  });
+  syncBuiltinESMExports();
+  process.env.AH_PI_SESSION_STATUS = status;
+  const context = {
+    isIdle: () => true,
+    sessionManager: {
+      getSessionFile: () => transcript,
+      getHeader: () => ({ id: 'pi-session', timestamp: '2025-01-01T10:00:00Z' }),
+    },
+  };
+  const events = new Map<string, (event: { aborted?: boolean }, ctx: typeof context) => Promise<void>>();
+  t.after(async () => {
+    await events.get('session_shutdown')?.({}, context);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (previous === undefined) delete process.env.AH_PI_SESSION_STATUS;
+    else process.env.AH_PI_SESSION_STATUS = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const observerPath = new URL('../../../../bin/agentharbor-pi-session.ts', import.meta.url).href;
+  const { default: observeSession } = await import(observerPath);
+  observeSession({
+    getThinkingLevel: () => 'high',
+    on: (name: string, listener: NonNullable<ReturnType<typeof events.get>>) => events.set(name, listener),
+  });
+  await events.get('session_start')?.({}, context);
+  await events.get('before_agent_start')?.({}, context);
+  assert.equal(JSON.parse(await readFile(status, 'utf8')).busy, true);
+
+  blockedRenames = 2;
+  await events.get('agent_settled')?.({ aborted: false }, context);
+  assert.equal(JSON.parse(await readFile(status, 'utf8')).busy, false);
+  assert.equal(blockedRenames, 0);
 });
 
 test('Pi indexes the native id once and serves chronology across compaction and branches after restart', async (t) => {

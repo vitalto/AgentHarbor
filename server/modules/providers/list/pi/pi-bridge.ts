@@ -79,7 +79,7 @@ async function bridgeArguments(): Promise<string[]> {
 }
 
 type Inventory = {
-  profiles: Array<{ id: string; model: string; context: number; slots: number; lan: boolean; available: boolean; defaultThinking?: string }>;
+  profiles: Array<{ id: string; model: string; quantization?: string | null; context: number; slots: number; lan: boolean; available: boolean; defaultThinking?: string }>;
   installed: boolean; contextMode: boolean; busy: boolean;
   shared?: { profile: string; phase: string; users: string[] };
 };
@@ -146,7 +146,7 @@ export function piCatalog(inventory: Inventory): ProviderModelsDefinition {
   return {
     DEFAULT: inventory.installed && inventory.profiles.some(profile => profile.id === 'Agent' && profile.available) ? 'Agent' : '',
     OPTIONS: inventory.installed ? inventory.profiles.filter(profile => profile.available).flatMap(profile => {
-      const label = `${profile.id} · ${profile.model} · ${profile.lan ? '2 GPU' : '1 GPU'}`;
+      const label = [profile.id, profile.quantization, profile.model, profile.lan ? '2 GPU' : '1 GPU'].filter(Boolean).join(' · ');
       const resources = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt ${profile.slots === 1 ? 'slot' : 'slots'}`;
       const description = [profileUsage[profile.id], resources].filter(Boolean).join(' ');
       // Basalt's Qwen4 encoder treats medium and high as the same level.

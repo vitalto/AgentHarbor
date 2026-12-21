@@ -1,5 +1,8 @@
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
+
+const statusReplaceDelays = [25, 75, 150, 300, 600];
 
 // Pi reloads extensions on native /new. Publish the exact replacement identity
 // even before the user sends its first message.
@@ -21,7 +24,16 @@ export default function sessionObserver(pi) {
     const snapshot = JSON.stringify({ file, id: header.id, busy: busy || Boolean(pending), timestamp: header.timestamp, chat: true, effortSelection: true, thinkingLevel: pi.getThinkingLevel(), request });
     const write = writes.then(async () => {
       await writeFile(temp, snapshot);
-      await rename(temp, status);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await rename(temp, status);
+          return;
+        } catch (error) {
+          // A reader can temporarily block atomic replacement on Windows.
+          if (attempt === statusReplaceDelays.length || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)) throw error;
+          await delay(statusReplaceDelays[attempt]);
+        }
+      }
     });
     writes = write.catch(() => {});
     return write;
