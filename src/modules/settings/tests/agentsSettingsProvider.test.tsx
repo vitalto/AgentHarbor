@@ -69,7 +69,36 @@ describe('agent selection in settings', () => {
     expect(onLogin).toHaveBeenCalledWith('codex');
   });
 
-  it.each(['Codex', 'OpenCode', 'Antigravity'])('edits common agent settings from %s Runtime', async (provider) => {
+  it('shows the local Pi SDK status in Agents without offering account login', () => {
+    const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
+    const props = {
+      onProviderLogin: vi.fn(),
+      claudePermissions: { allowedTools: [], disallowedTools: [], skipPermissions: false },
+      onClaudePermissionsChange: vi.fn(),
+      projects: [],
+    };
+    const otherProviders = { claude: status, codex: status, opencode: status, antigravity: status };
+    const { rerender } = render(<AgentsSettingsTab {...props} providerAuthStatus={otherProviders} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pi' }));
+    expect(screen.getByRole('heading', { name: 'Pi' })).toBeTruthy();
+    expect(screen.getByText('Checking the local Pi SDK...')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Runtime' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /MCP|Skills/i })).toBeNull();
+
+    rerender(<AgentsSettingsTab {...props} providerAuthStatus={{
+      ...otherProviders, pi: { ...status, installed: true, authenticated: true, method: 'local' },
+    }} />);
+    expect(screen.getByText('The local Pi SDK is available.')).toBeTruthy();
+
+    rerender(<AgentsSettingsTab {...props} providerAuthStatus={{
+      ...otherProviders, pi: { ...status, installed: false, error: 'LocalAgentLab is unavailable.' },
+    }} />);
+    expect(screen.getByText('LocalAgentLab is unavailable.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /log.?in|sign.?in/i })).toBeNull();
+    expect(props.onProviderLogin).not.toHaveBeenCalled();
+  });
+
+  it.each(['Codex', 'OpenCode', 'Antigravity', 'Pi'])('edits common agent settings from %s Runtime', async (provider) => {
     const status: ProviderAuthStatus = { authenticated: false, email: null, method: null, error: null, loading: false };
     saveAgentSettings.mockClear().mockImplementation(async (changes) => runtimeSettings(changes));
     readShutdownWhenIdle.mockImplementation(async () => Response.json({

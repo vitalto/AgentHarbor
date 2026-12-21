@@ -369,6 +369,12 @@
       "authenticatedUser": "authenticated user"
     },
     "account": {
+      "pi": {
+        "description": "Local Pi coding agent via LocalAgentLab",
+        "checking": "Checking the local Pi SDK...",
+        "ready": "The local Pi SDK is available.",
+        "unavailable": "The local Pi SDK is unavailable."
+      },
       "codex": {
         "description": "OpenAI Codex CLI assistant"
       },

@@ -354,6 +354,12 @@
       "authenticatedUser": "аутентифицированный пользователь"
     },
     "account": {
+      "pi": {
+        "description": "Локальный агент Pi через LocalAgentLab",
+        "checking": "Проверка локального Pi SDK...",
+        "ready": "Локальный Pi SDK доступен.",
+        "unavailable": "Локальный Pi SDK недоступен."
+      },
       "codex": {
         "description": "CLI-ассистент OpenAI Codex"
       },

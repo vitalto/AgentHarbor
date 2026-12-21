@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { AgentCategory, AgentProvider, AgentSettingsProject, ClaudePermissionsState, ProviderAuthStatusMap } from '@/shared/types';
+import type { AgentCategory, AgentProvider, AgentSettingsProject, ClaudePermissionsState, ProviderAuthStatus, ProviderAuthStatusMap } from '@/shared/types';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
 import { LLM_PROVIDERS, LLM_PROVIDER_NAMES } from '@/shared/constants';
@@ -20,7 +20,11 @@ const PROVIDER_CATEGORIES: Record<AgentProvider, AgentCategory[]> = {
   codex: ['account', 'runtime', 'mcp', 'skills'],
   opencode: ['account', 'runtime', 'mcp', 'skills'],
   antigravity: ['account', 'runtime', 'mcp', 'skills'],
-  pi: [],
+  pi: ['account', 'runtime'],
+};
+
+const CHECKING_AUTH_STATUS: ProviderAuthStatus = {
+  authenticated: false, email: null, method: null, error: null, loading: true,
 };
 
 /** Rendered by Settings for the "agents" tab, showing the settings supported by each CLI. */
@@ -32,14 +36,11 @@ export default function AgentsSettingsTab({
   projects,
 }: AgentsSettingsTabProps) {
   // Inspecting another agent's settings must not switch the active chat.
-  const [selectedAgent, setSelectedAgent] = useState<Exclude<AgentProvider, 'pi'>>(() => {
-    const provider = readSelectedProvider();
-    return provider === 'pi' ? 'claude' : provider;
-  });
+  const [selectedAgent, setSelectedAgent] = useState<AgentProvider>(readSelectedProvider);
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
   const categories = PROVIDER_CATEGORIES[selectedAgent];
 
-  function selectAgent(agent: Exclude<AgentProvider, 'pi'>) {
+  function selectAgent(agent: AgentProvider) {
     setSelectedAgent(agent);
     if (!PROVIDER_CATEGORIES[agent].includes(selectedCategory)) setSelectedCategory('account');
   }
@@ -49,7 +50,7 @@ export default function AgentsSettingsTab({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <ScrollableTabs activeItem={selectedAgent} viewportClassName="px-3 sm:px-3 md:px-4">
           <div className="flex w-max gap-2 py-2">
-            {LLM_PROVIDERS.filter(agent => agent !== 'pi').map((agent) => (
+            {LLM_PROVIDERS.map((agent) => (
               <Button
                 key={agent}
                 size="sm"
@@ -74,7 +75,7 @@ export default function AgentsSettingsTab({
           key={selectedAgent}
           selectedAgent={selectedAgent}
           selectedCategory={selectedCategory}
-          authStatus={providerAuthStatus[selectedAgent]}
+          authStatus={providerAuthStatus[selectedAgent] ?? CHECKING_AUTH_STATUS}
           onLogin={() => onProviderLogin(selectedAgent)}
           claudePermissions={claudePermissions}
           onClaudePermissionsChange={onClaudePermissionsChange}

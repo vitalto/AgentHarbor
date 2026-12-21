@@ -53,6 +53,7 @@ function SubscriptionOverrideNotice({ override }: SubscriptionOverrideNoticeProp
 export default function AccountContent({ agent, authStatus, onLogin }: AccountContentProps) {
   const { t } = useTranslation('settings');
   const name = LLM_PROVIDER_NAMES[agent];
+  const isPi = agent === 'pi';
 
   return (
     <div className="space-y-6">
@@ -75,7 +76,9 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
               </div>
               <div className="text-sm text-blue-700 dark:text-blue-300">
                 {authStatus.loading ? (
-                  t('agents.authStatus.checkingAuth')
+                  t(isPi ? 'agents.account.pi.checking' : 'agents.authStatus.checkingAuth')
+                ) : isPi ? (
+                  authStatus.error || t(authStatus.authenticated ? 'agents.account.pi.ready' : 'agents.account.pi.unavailable')
                 ) : authStatus.installed === false ? (
                   t('agents.authStatus.cliMissing', { agent: name })
                 ) : authStatus.authenticated && authStatus.method === 'api_key' && !authStatus.email ? (
@@ -110,7 +113,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
             <SubscriptionOverrideNotice override={authStatus.subscriptionOverride} />
           )}
 
-          {authStatus.method !== 'api_key' && (
+          {!isPi && authStatus.method !== 'api_key' && (
             <div className="border-t border-border/50 pt-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -135,7 +138,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
             </div>
           )}
 
-          {authStatus.error && authStatus.installed !== false && (
+          {!isPi && authStatus.error && authStatus.installed !== false && (
             <div className="border-t border-border/50 pt-4">
               <div className="text-sm text-red-600 dark:text-red-400">
                 {t('agents.error', { error: authStatus.error })}
