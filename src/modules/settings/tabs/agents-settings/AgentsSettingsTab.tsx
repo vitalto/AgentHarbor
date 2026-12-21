@@ -5,7 +5,7 @@ import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
 import { LLM_PROVIDERS, LLM_PROVIDER_NAMES } from '@/shared/constants';
 import { readSelectedProvider } from '@/shared/selectedProvider';
-import { Button, LLMProviderLogo } from '@/shared/ui';
+import { Button, LLMProviderLogo, ScrollableTabs } from '@/shared/ui';
 
 type AgentsSettingsTabProps = {
   providerAuthStatus: ProviderAuthStatusMap;
@@ -47,21 +47,23 @@ export default function AgentsSettingsTab({
   return (
     <div className="-mx-4 -mb-4 -mt-2 flex min-h-[300px] min-w-0 flex-col overflow-hidden md:-mx-6 md:-mb-6 md:-mt-2 md:min-h-[500px]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex gap-2 px-3 py-2 md:px-4">
-          {LLM_PROVIDERS.filter(agent => agent !== 'pi').map((agent) => (
-            <Button
-              key={agent}
-              size="sm"
-              variant={selectedAgent === agent ? 'secondary' : 'ghost'}
-              aria-label={LLM_PROVIDER_NAMES[agent]}
-              aria-pressed={selectedAgent === agent}
-              onClick={() => selectAgent(agent)}
-            >
-              <LLMProviderLogo provider={agent} className="mr-2 h-4 w-4" />
-              {LLM_PROVIDER_NAMES[agent]}
-            </Button>
-          ))}
-        </div>
+        <ScrollableTabs activeItem={selectedAgent}>
+          <div className="flex w-max gap-2 py-2">
+            {LLM_PROVIDERS.filter(agent => agent !== 'pi').map((agent) => (
+              <Button
+                key={agent}
+                size="sm"
+                variant={selectedAgent === agent ? 'secondary' : 'ghost'}
+                aria-label={LLM_PROVIDER_NAMES[agent]}
+                aria-pressed={selectedAgent === agent}
+                onClick={() => selectAgent(agent)}
+              >
+                <LLMProviderLogo provider={agent} className="mr-2 h-4 w-4" />
+                {LLM_PROVIDER_NAMES[agent]}
+              </Button>
+            ))}
+          </div>
+        </ScrollableTabs>
         <AgentCategoryTabsSection
           categories={categories}
           selectedCategory={selectedCategory}
