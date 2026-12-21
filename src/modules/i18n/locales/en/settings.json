@@ -358,11 +358,17 @@
   },
   "piResources": {
     "extensions": "Extensions",
-    "appliesOnLaunch": "Shared by new Pi terminals opened from AgentHarbor.",
+    "launcherManaged": "Managed by LocalAgentLab",
+    "activation": {
+      "always": "On launch",
+      "context-mode": "With Context Mode",
+      "project": "By project and profile"
+    },
+    "appliesOnLaunch": "Shared by new Pi terminals opened from AgentHarbor or la.",
     "mcpEnabled": "Enable this server in new Pi terminals",
     "mcpDisabled": "Disabled",
     "extensionDirectory": "Place local .ts or .js extensions in this directory. A subfolder can contain index.ts or index.js.",
-    "noExtensions": "No local extensions in this directory.",
+    "noExtensions": "No additional extensions in this directory.",
     "extensionError": "Could not read or save Pi extensions."
   },
   "agents": {

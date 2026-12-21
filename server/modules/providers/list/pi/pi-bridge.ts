@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { piResourcesDirectory } from '@/modules/providers/list/pi/pi-resources.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { getAgentConfig } from '@/modules/tmux/index.js';
 import type { ProviderModelsDefinition } from '@/shared/types.js';
@@ -21,6 +20,13 @@ async function windowsPath(file: string): Promise<string> {
   if (windows) return path.resolve(file);
   if (/^[A-Za-z]:[\\/]/.test(file)) return file;
   const { stdout } = await execute('wslpath', ['-w', path.resolve(file)], { timeout: 5000 });
+  return stdout.trim();
+}
+
+async function localResourcePath(file: string): Promise<string> {
+  if (!/^[A-Za-z]:[\\/]/.test(file)) throw Error('LocalAgentLab returned an invalid resource path.');
+  if (windows) return path.resolve(file);
+  const { stdout } = await execute('wslpath', ['-u', file], { timeout: 5000 });
   return stdout.trim();
 }
 
@@ -80,6 +86,31 @@ type Inventory = {
 
 let inventoryRequest: Promise<Inventory> | undefined;
 let cachedInventory: { inventory: Inventory; expires: number } | undefined;
+
+type LauncherResources = {
+  resourceDirectory: string;
+  userSkills: string;
+  skills: string[];
+  extensions: Array<{ name: string; path: string; activation: 'always' | 'context-mode' | 'project' }>;
+  additionalExtensions: Array<{ name: string; enabled: boolean }>;
+};
+
+let resourcesRequest: Promise<LauncherResources | null> | undefined;
+
+/** Reads the launcher's effective resource inventory without starting Pi or Basalt. */
+export function inspectPiLauncherResources(): Promise<LauncherResources | null> {
+  if (!existsSync(pwsh)) return Promise.resolve(null);
+  resourcesRequest ??= (async () => {
+    const { stdout } = await execute(pwsh, [...await bridgeArguments(), '-InspectResources'], { timeout: 10000 });
+    const resources = JSON.parse(stdout) as LauncherResources | null;
+    if (resources === null) return null;
+    const [resourceDirectory, userSkills, ...skills] = await Promise.all(
+      [resources.resourceDirectory, resources.userSkills, ...resources.skills].map(localResourcePath),
+    );
+    return { ...resources, resourceDirectory, userSkills, skills };
+  })().finally(() => { resourcesRequest = undefined; });
+  return resourcesRequest;
+}
 
 /** Shared by the provider catalog, auth probe and runtime. These checks do not start a model. */
 export function inspectPi(refresh = false): Promise<Inventory> {
@@ -143,6 +174,11 @@ export function piSessionFile(sessionId: string): string {
   return path.join(getAgentConfig().stateDir, 'pi-sessions', sessionId + '.jsonl');
 }
 
+/** Older compatible launchers resolve shared resources from the AgentHarbor state directory. */
+export function legacyPiResourcesDirectory(): string {
+  return path.join(getAgentConfig().stateDir, 'pi-resources');
+}
+
 /** Starts the existing LocalAgentLab launcher with an explicit profile and the session's project directory. */
 export async function piLaunchArguments(model: string, projectPath: string, sessionFile: string) {
   const inventory = await inspectPi(true);
@@ -165,7 +201,7 @@ export async function piLaunchArguments(model: string, projectPath: string, sess
   const contextMode = model.endsWith(CONTEXT_MODE);
   const args = [...await bridgeArguments(), '-Profile', profile, '-Workspace', workspace,
     '-SessionFile', await windowsPath(sessionFile), '-SessionStatus', await windowsPath(sessionFile + '.live.json'),
-    '-ResourcesDirectory', await windowsPath(piResourcesDirectory())];
+    '-ResourcesDirectory', await windowsPath(legacyPiResourcesDirectory())];
   if (contextMode) args.push('-ContextMode');
   return [pwsh, ...args];
 }

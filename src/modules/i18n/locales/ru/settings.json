@@ -343,11 +343,17 @@
   },
   "piResources": {
     "extensions": "Расширения",
-    "appliesOnLaunch": "Применяется ко всем новым терминалам Pi, открытым из AgentHarbor.",
+    "launcherManaged": "Настраивается в LocalAgentLab",
+    "activation": {
+      "always": "При запуске",
+      "context-mode": "С Context Mode",
+      "project": "По проекту и профилю"
+    },
+    "appliesOnLaunch": "Применяется к новым терминалам Pi в AgentHarbor и la.",
     "mcpEnabled": "Включать этот сервер в новых терминалах Pi",
     "mcpDisabled": "Отключён",
     "extensionDirectory": "Поместите локальные расширения .ts или .js в эту папку. Вложенная папка может содержать index.ts или index.js.",
-    "noExtensions": "В этой папке пока нет локальных расширений.",
+    "noExtensions": "В этой папке пока нет дополнительных расширений.",
     "extensionError": "Не удалось загрузить или сохранить расширения Pi."
   },
   "agents": {

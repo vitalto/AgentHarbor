@@ -12,7 +12,7 @@ test('Pi stores shared MCP and Skills in native files without modifying project 
   const root = await mkdtemp(path.join(os.tmpdir(), 'ah-pi-resources-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const mcp = new PiMcpProvider(() => root);
-  const skills = new PiSkillsProvider(() => root);
+  const skills = new PiSkillsProvider(() => root, async () => null);
   assert.deepEqual(await mcp.listServers(), { user: [], project: [], local: [] });
   await Promise.all([
     mcp.upsertServer({ name: 'local-tools', scope: 'user', transport: 'stdio', command: 'node',
@@ -33,6 +33,27 @@ test('Pi stores shared MCP and Skills in native files without modifying project 
   assert.equal(skill.sourcePath, path.join(root, 'skills', 'build-demo', 'SKILL.md'));
   assert.deepEqual((await skills.listSkills()).map(item => item.name), ['build-demo']);
   await assert.rejects(skills.addSkills({ entries: [{ content: '## Missing front matter' }] }), { code: 'INVALID_PI_SKILL' });
+});
+
+test('Pi lists the launcher and native user skills once and installs into the shared native directory', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ah-pi-launcher-skills-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bundled = path.join(root, 'launcher', 'demo');
+  const userSkills = path.join(root, 'home', '.agents', 'skills');
+  const resourceDirectory = path.join(root, 'shared');
+  await Promise.all([mkdir(bundled, { recursive: true }), mkdir(path.join(userSkills, 'demo'), { recursive: true })]);
+  await writeFile(path.join(bundled, 'SKILL.md'), '---\nname: demo\ndescription: From launcher\n---\n');
+  await writeFile(path.join(userSkills, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: From user\n---\n');
+  const skills = new PiSkillsProvider(() => root, async () => ({
+    resourceDirectory, userSkills, skills: [bundled], extensions: [], additionalExtensions: [],
+  }));
+  const [installed] = await skills.addSkills({
+    entries: [{ content: '---\nname: shared-demo\ndescription: Common skill\n---\n' }],
+  });
+  assert.equal(installed.sourcePath, path.join(userSkills, 'shared-demo', 'SKILL.md'));
+  assert.deepEqual((await skills.listSkills()).map(skill => [skill.name, skill.description]), [
+    ['demo', 'From launcher'], ['shared-demo', 'Common skill'],
+  ]);
 });
 
 test('Pi only enables installed global extensions and leaves their source files intact', async (t) => {

@@ -7,12 +7,12 @@ import { AppError, readJsonConfig, readObjectRecord, readOptionalString, readStr
 
 /** Adapts the shared MCP editor to the native global Pi configuration consumed by the launcher. */
 export class PiMcpProvider extends McpProvider {
-  constructor(private readonly root = piResourcesDirectory) {
+  constructor(private readonly root: () => string | Promise<string> = piResourcesDirectory) {
     super('pi', ['user'], ['stdio', 'http']);
   }
 
   protected async readScopedServers() {
-    const config = await readJsonConfig(path.join(this.root(), 'mcp.json'));
+    const config = await readJsonConfig(path.join(await this.root(), 'mcp.json'));
     return readObjectRecord(config.mcpServers) ?? {};
   }
 
@@ -23,7 +23,7 @@ export class PiMcpProvider extends McpProvider {
         code: 'MCP_NAME_CONFLICT', statusCode: 409,
       });
     }
-    const file = path.join(this.root(), 'mcp.json');
+    const file = path.join(await this.root(), 'mcp.json');
     const config = await readJsonConfig(file);
     await writePiResourceJson(file, { ...config, mcpServers: servers });
   }

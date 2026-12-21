@@ -6,11 +6,12 @@ import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 import { api } from '@/shared/api';
-import { Button } from '@/shared/ui';
+import { Badge, Button } from '@/shared/ui';
 
 type PiExtensionInventory = {
   directory: string;
   extensions: Array<{ name: string; enabled: boolean }>;
+  launcherExtensions: Array<{ name: string; path: string; activation: 'always' | 'context-mode' | 'project' }>;
 };
 
 /** Lists local extensions and controls which ones Pi loads for new AgentHarbor terminals. */
@@ -48,6 +49,20 @@ export default function PiExtensionsContent() {
     <SettingsSection title={t('piResources.extensions')} description={t('piResources.appliesOnLaunch')}>
       {inventory && (
         <div className="space-y-3">
+          {inventory.launcherExtensions?.length > 0 && (
+            <SettingsCard divided>
+              {inventory.launcherExtensions.map(extension => (
+                <SettingsRow
+                  key={extension.path}
+                  label={extension.name}
+                  description={t('piResources.launcherManaged')}
+                  className="[overflow-wrap:anywhere]"
+                >
+                  <Badge variant="outline">{t(`piResources.activation.${extension.activation}`)}</Badge>
+                </SettingsRow>
+              ))}
+            </SettingsCard>
+          )}
           <p className="text-sm text-muted-foreground">
             {t('piResources.extensionDirectory')}
             <code className="mt-1 block break-all">{inventory.directory}</code>

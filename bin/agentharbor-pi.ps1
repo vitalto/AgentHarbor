@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Launcher,
     [switch]$Inspect,
+    [switch]$InspectResources,
     [string]$Profile,
     [switch]$ContextMode,
     [string]$Workspace,
@@ -25,6 +26,12 @@ try {
         throw 'LocalAgentLab must declare a literal Profile ValidateSet.'
     }
     $profiles = @($validateSet.PositionalArguments | ForEach-Object { $_.Value })
+    if ($InspectResources) {
+        $resourceParameter = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'ResourceCatalog' }
+        if ($resourceParameter) { & $Launcher -ResourceCatalog }
+        else { Write-Output 'null' }
+        exit
+    }
     if ($Inspect) {
         $catalog = & $Launcher -SharedCatalog | ConvertFrom-Json
         if (!$catalog.profiles) { throw "LocalAgentLab shared Basalt support is unavailable." }
