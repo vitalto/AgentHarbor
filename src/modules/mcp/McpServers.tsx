@@ -85,7 +85,7 @@ export default function McpServers({ selectedProvider, currentProjects }: McpSer
   });
   const globalButtonLabel = t('mcpServersAdd.globalButtonLabel');
   const providerButtonLabel = t('mcpServersAdd.providerButtonLabel', { provider: providerName });
-  const providers = Object.values(LLM_PROVIDER_NAMES).join(', ');
+  const providers = Object.entries(LLM_PROVIDER_NAMES).filter(([id]) => id !== 'pi').map(([, name]) => name).join(', ');
   const globalAddDescription = t('mcpServersAdd.globalAddDescription', { providers });
   const providerAddDescription = t('mcpServersAdd.providerAddDescription', { button: providerButtonLabel, provider: providerName });
   const globalModalDescription = t('mcpServersAdd.globalModalDescription', { providers });
@@ -100,7 +100,12 @@ export default function McpServers({ selectedProvider, currentProjects }: McpSer
             <p className="text-sm text-muted-foreground">{description}</p>
           </div>
         </div>
-        <ActionMenu
+        {selectedProvider === 'pi' ? (
+          <Button type="button" onClick={() => openForm()}>
+            <Plus className="mr-2 h-4 w-4" />
+            {providerButtonLabel}
+          </Button>
+        ) : <ActionMenu
           label={t('mcpServersAdd.menuLabel')}
           icon={Plus}
           className="w-full sm:w-auto"
@@ -121,7 +126,7 @@ export default function McpServers({ selectedProvider, currentProjects }: McpSer
               onSelect: () => openForm(),
             },
           ]}
-        />
+        />}
 
       </div>
 
@@ -160,6 +165,7 @@ export default function McpServers({ selectedProvider, currentProjects }: McpSer
                   <Badge variant="outline" className="text-xs">
                     {getScopeLabel(server.scope)}
                   </Badge>
+                  {server.enabled === false && <Badge variant="secondary">{t('piResources.mcpDisabled')}</Badge>}
                   {server.projectDisplayName && (
                     <Badge variant="outline" className="max-w-full truncate text-xs">
                       {server.projectDisplayName}

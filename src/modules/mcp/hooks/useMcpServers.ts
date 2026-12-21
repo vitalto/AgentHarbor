@@ -116,6 +116,7 @@ const normalizeServer = (
     name: String(server.name ?? ''),
     scope: normalizeScope(server.scope, scope),
     transport,
+    enabled: server.enabled,
     command: server.command,
     args: server.args ?? [],
     env: server.env ?? {},

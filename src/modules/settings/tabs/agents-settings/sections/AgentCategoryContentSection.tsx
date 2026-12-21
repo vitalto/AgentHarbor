@@ -1,8 +1,11 @@
+import { useTranslation } from 'react-i18next';
+
 import type { AgentCategory, ProviderAuthStatus, AgentProvider, AgentSettingsProject, ClaudePermissionsState, McpProject, SkillsProject } from '@/shared/types';
 import { McpServers } from '@/modules/mcp';
 import { ProviderSkills } from '@/modules/skills';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import PermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PermissionsContent';
+import PiExtensionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PiExtensionsContent';
 import RuntimeContent from '@/modules/settings/tabs/agents-settings/sections/content/RuntimeContent';
 
 type AgentCategoryContentSectionProps = {
@@ -25,8 +28,14 @@ export default function AgentCategoryContentSection({
   onClaudePermissionsChange,
   projects,
 }: AgentCategoryContentSectionProps) {
+  const { t } = useTranslation('settings');
+  const resourceProjects = selectedAgent === 'pi' ? [] : projects;
+
   return (
     <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4">
+      {selectedAgent === 'pi' && (selectedCategory === 'mcp' || selectedCategory === 'skills') && (
+        <p className="mb-4 text-sm text-muted-foreground">{t('piResources.appliesOnLaunch')}</p>
+      )}
       {selectedCategory === 'account' && (
         <AccountContent
           agent={selectedAgent}
@@ -60,7 +69,7 @@ export default function AgentCategoryContentSection({
         // normalizeProjectForSettings, so we can map it straight through.
         <McpServers
           selectedProvider={selectedAgent}
-          currentProjects={projects.map<McpProject>((project) => ({
+          currentProjects={resourceProjects.map<McpProject>((project) => ({
             projectId: project.name,
             displayName: project.displayName,
             fullPath: project.fullPath,
@@ -72,7 +81,7 @@ export default function AgentCategoryContentSection({
       {selectedCategory === 'skills' && (
         <ProviderSkills
           selectedProvider={selectedAgent}
-          currentProjects={projects.map<SkillsProject>((project) => ({
+          currentProjects={resourceProjects.map<SkillsProject>((project) => ({
             projectId: project.name,
             displayName: project.displayName,
             fullPath: project.fullPath,
@@ -80,6 +89,7 @@ export default function AgentCategoryContentSection({
           }))}
         />
       )}
+      {selectedAgent === 'pi' && selectedCategory === 'extensions' && <PiExtensionsContent />}
     </div>
   );
 }

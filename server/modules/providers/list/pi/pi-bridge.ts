@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { piResourcesDirectory } from '@/modules/providers/list/pi/pi-resources.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { getAgentConfig } from '@/modules/tmux/index.js';
 import type { ProviderModelsDefinition } from '@/shared/types.js';
@@ -163,7 +164,8 @@ export async function piLaunchArguments(model: string, projectPath: string, sess
   if (!/^[A-Za-z]:[\\/]/.test(workspace)) throw Error('Pi projects must be on a Windows drive mounted in WSL.');
   const contextMode = model.endsWith(CONTEXT_MODE);
   const args = [...await bridgeArguments(), '-Profile', profile, '-Workspace', workspace,
-    '-SessionFile', await windowsPath(sessionFile), '-SessionStatus', await windowsPath(sessionFile + '.live.json')];
+    '-SessionFile', await windowsPath(sessionFile), '-SessionStatus', await windowsPath(sessionFile + '.live.json'),
+    '-ResourcesDirectory', await windowsPath(piResourcesDirectory())];
   if (contextMode) args.push('-ContextMode');
   return [pwsh, ...args];
 }

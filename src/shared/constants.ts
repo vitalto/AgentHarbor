@@ -132,7 +132,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   codex: ['user', 'project'],
   opencode: ['user', 'project'],
   antigravity: ['user', 'project'],
-  pi: [],
+  pi: ['user'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -141,7 +141,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   codex: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
   antigravity: ['stdio', 'http'],
-  pi: [],
+  pi: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server. */
@@ -153,7 +153,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   codex: true,
   opencode: false,
   antigravity: true,
-  pi: false,
+  pi: true,
 };
 
 // ---------------------------

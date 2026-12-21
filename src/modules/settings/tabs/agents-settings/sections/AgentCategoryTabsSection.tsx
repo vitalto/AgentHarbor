@@ -38,6 +38,7 @@ export default function AgentCategoryTabsSection({
             {category === 'runtime' && t('tabs.runtime')}
             {category === 'mcp' && t('tabs.mcpServers')}
             {category === 'skills' && t('tabs.skills', { defaultValue: 'Skills' })}
+            {category === 'extensions' && t('piResources.extensions')}
           </button>
         ))}
       </div>

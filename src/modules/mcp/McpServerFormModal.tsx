@@ -149,7 +149,7 @@ export default function McpServerFormModal({
             </div>
           )}
 
-          {isEditing && (
+          {isEditing && availableScopes.length > 1 && (
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/50">
               <label className="mb-2 block text-sm font-medium text-foreground">
                 {t('mcpForm.scope.label')}
@@ -167,7 +167,7 @@ export default function McpServerFormModal({
 
           {!isEditing && (
             <div className="space-y-4">
-              <div>
+              {availableScopes.length > 1 && <div>
                 <label className="mb-2 block text-sm font-medium text-foreground">
                   {t('mcpForm.scope.label')} *
                 </label>
@@ -191,7 +191,7 @@ export default function McpServerFormModal({
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{getScopeDescription(formData.scope, mode, t)}</p>
-              </div>
+              </div>}
 
               {showProjectSelector && (
                 <div>
@@ -398,6 +398,17 @@ export default function McpServerFormModal({
                 placeholder="Authorization=Bearer token&#10;X-API-Key=your-key"
               />
             </div>
+          )}
+
+          {!isGlobalMode && provider === 'pi' && formData.importMode === 'form' && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={formData.enabled !== false}
+                onChange={(event) => updateForm('enabled', event.target.checked)}
+              />
+              {t('piResources.mcpEnabled')}
+            </label>
           )}
 
           <div className="flex justify-end gap-2 pt-4">

@@ -83,7 +83,9 @@ describe('agent selection in settings', () => {
     expect(screen.getByRole('heading', { name: 'Pi' })).toBeTruthy();
     expect(screen.getByText('Checking the local Pi SDK...')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Runtime' })).toBeTruthy();
-    expect(screen.queryByRole('tab', { name: /MCP|Skills/i })).toBeNull();
+    expect(screen.getByRole('tab', { name: /MCP/i })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Skills' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Extensions' })).toBeTruthy();
 
     rerender(<AgentsSettingsTab {...props} providerAuthStatus={{
       ...otherProviders, pi: { ...status, installed: true, authenticated: true, method: 'local' },

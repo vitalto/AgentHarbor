@@ -487,6 +487,8 @@ export const api = {
       get(`/api/providers/${encodeURIComponent(provider)}/skills${query({ workspacePath })}`),
     saveSkills: (provider: string, payload: unknown) =>
       post(`/api/providers/${provider}/skills`, payload),
+    piExtensions: () => get('/api/providers/pi/extensions'),
+    savePiExtensions: (enabled: string[]) => put('/api/providers/pi/extensions', { enabled }),
   },
 
   // Slash commands

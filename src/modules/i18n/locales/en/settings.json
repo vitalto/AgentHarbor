@@ -356,6 +356,15 @@
       "updateAvailable": "Update available: v{{version}}"
     }
   },
+  "piResources": {
+    "extensions": "Extensions",
+    "appliesOnLaunch": "Shared by new Pi terminals opened from AgentHarbor.",
+    "mcpEnabled": "Enable this server in new Pi terminals",
+    "mcpDisabled": "Disabled",
+    "extensionDirectory": "Place local .ts or .js extensions in this directory. A subfolder can contain index.ts or index.js.",
+    "noExtensions": "No local extensions in this directory.",
+    "extensionError": "Could not read or save Pi extensions."
+  },
   "agents": {
     "authStatus": {
       "cliMissing": "{{agent}} CLI is missing on the server",

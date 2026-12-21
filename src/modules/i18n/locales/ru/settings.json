@@ -341,6 +341,15 @@
       "updateAvailable": "Доступно обновление: v{{version}}"
     }
   },
+  "piResources": {
+    "extensions": "Расширения",
+    "appliesOnLaunch": "Применяется ко всем новым терминалам Pi, открытым из AgentHarbor.",
+    "mcpEnabled": "Включать этот сервер в новых терминалах Pi",
+    "mcpDisabled": "Отключён",
+    "extensionDirectory": "Поместите локальные расширения .ts или .js в эту папку. Вложенная папка может содержать index.ts или index.js.",
+    "noExtensions": "В этой папке пока нет локальных расширений.",
+    "extensionError": "Не удалось загрузить или сохранить расширения Pi."
+  },
   "agents": {
     "authStatus": {
       "cliMissing": "CLI {{agent}} не установлен или не найден на сервере",

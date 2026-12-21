@@ -6,7 +6,8 @@ param(
     [switch]$ContextMode,
     [string]$Workspace,
     [string]$SessionFile,
-    [string]$SessionStatus
+    [string]$SessionStatus,
+    [string]$ResourcesDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,7 @@ try {
     Set-Location -LiteralPath $Workspace
     $env:AH_PI_SESSION_FILE = $SessionFile
     $env:AH_PI_SESSION_STATUS = $SessionStatus
+    $env:AH_PI_RESOURCES_DIRECTORY = $ResourcesDirectory
     $env:AH_PI_SESSION_EXTENSION = Join-Path $PSScriptRoot "agentharbor-pi-session.ts"
     $env:AH_PI_PREVIOUS_NODE_OPTIONS = $env:NODE_OPTIONS
     $preload = (Join-Path $PSScriptRoot 'agentharbor-pi-preload.cjs').Replace('\','/')

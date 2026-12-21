@@ -54,7 +54,7 @@ const PROVIDER_SKILL_PATHS: Record<SkillsProvider, string> = {
   claude: '~/.claude/skills/<skill-name>/SKILL.md',
   codex: '~/.agents/skills/<skill-name>/SKILL.md',
   opencode: '~/.config/opencode/skills/<skill-name>/SKILL.md',
-  pi: 'LocalAgentLab',
+  pi: '~/.agentharbor/pi-resources/skills/<skill-name>/SKILL.md',
   antigravity: '~/.gemini/config/skills/<skill-name>/SKILL.md',
 };
 

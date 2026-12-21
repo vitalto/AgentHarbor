@@ -1,14 +1,11 @@
 import { inspectPi, piCatalog } from '@/modules/providers/list/pi/pi-bridge.js';
+import { PiMcpProvider } from '@/modules/providers/list/pi/pi-mcp.provider.js';
 import { piRuntime } from '@/modules/providers/list/pi/pi-runtime.provider.js';
 import { piSessions } from '@/modules/providers/list/pi/pi-sessions.provider.js';
 import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
+import { PiSkillsProvider } from '@/modules/providers/list/pi/pi-skills.provider.js';
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
 import type { IProviderAuth, IProviderMcp, IProviderModels, IProviderRuntime, IProviderSkills } from '@/shared/interfaces.js';
-import { AppError } from '@/shared/utils.js';
-
-function unsupportedSettings(): never {
-  throw new AppError('Pi settings are managed by LocalAgentLab.', { code: 'PI_MANAGED_SETTINGS', statusCode: 409 });
-}
 
 /** Provider registry uses Pi for the LocalAgentLab TUI, catalog and native transcripts. */
 export class PiProvider extends AbstractProvider {
@@ -42,18 +39,9 @@ export class PiProvider extends AbstractProvider {
 
   readonly runtime: IProviderRuntime = piRuntime;
 
-  readonly mcp: IProviderMcp = {
-    async listServers() { return { user: [], project: [], local: [] }; },
-    async listServersForScope() { return []; },
-    async upsertServer() { return unsupportedSettings(); },
-    async removeServer() { return unsupportedSettings(); },
-  };
+  readonly mcp: IProviderMcp = new PiMcpProvider();
 
-  readonly skills: IProviderSkills = {
-    async listSkills() { return []; },
-    async addSkills() { return unsupportedSettings(); },
-    async removeSkill() { return unsupportedSettings(); },
-  };
+  readonly skills: IProviderSkills = new PiSkillsProvider();
 
   readonly sessions = piSessions;
   readonly sessionSynchronizer = piSynchronizer;

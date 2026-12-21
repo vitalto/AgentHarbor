@@ -886,6 +886,7 @@ export type ProviderMcpServer = {
   name: string;
   scope: McpScope;
   transport: McpTransport;
+  enabled?: boolean;
   command?: string;
   args?: string[];
   env?: Record<string, string>;
@@ -908,6 +909,7 @@ export type UpsertProviderMcpServerInput = {
   previousName?: string;
   scope?: McpScope;
   transport: McpTransport;
+  enabled?: boolean;
   workspacePath?: string;
   command?: string;
   args?: string[];

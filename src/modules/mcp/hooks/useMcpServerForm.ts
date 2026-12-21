@@ -74,6 +74,7 @@ const createFormStateFromServer = (
   scope: server.scope,
   workspacePath: server.workspacePath || '',
   transport: server.transport,
+  enabled: server.enabled,
   command: server.command || '',
   args: server.args || [],
   env: server.env || {},

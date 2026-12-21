@@ -20,7 +20,7 @@ const PROVIDER_CATEGORIES: Record<AgentProvider, AgentCategory[]> = {
   codex: ['account', 'runtime', 'mcp', 'skills'],
   opencode: ['account', 'runtime', 'mcp', 'skills'],
   antigravity: ['account', 'runtime', 'mcp', 'skills'],
-  pi: ['account', 'runtime'],
+  pi: ['account', 'runtime', 'mcp', 'skills', 'extensions'],
 };
 
 const CHECKING_AUTH_STATUS: ProviderAuthStatus = {

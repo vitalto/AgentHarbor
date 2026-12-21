@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from 'express';
 
 import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
+import { listPiExtensions, savePiExtensions } from '@/modules/providers/list/pi/pi-resources.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -225,6 +226,7 @@ const parseMcpUpsertPayload = (payload: unknown): UpsertProviderMcpServerInput =
     transport,
     scope,
     workspacePath,
+    enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
     command: readOptionalQueryString(body.command),
     args: Array.isArray(body.args) ? body.args.filter((entry): entry is string => typeof entry === 'string') : undefined,
     env: typeof body.env === 'object' && body.env !== null
@@ -797,6 +799,15 @@ router.post(
     ));
   }),
 );
+
+// ----------------- Pi extensions -----------------
+router.get('/pi/extensions', asyncHandler(async (_req: Request, res: Response) => {
+  res.json(createApiSuccessResponse(await listPiExtensions()));
+}));
+
+router.put('/pi/extensions', asyncHandler(async (req: Request, res: Response) => {
+  res.json(createApiSuccessResponse(await savePiExtensions(req.body?.enabled)));
+}));
 
 // ----------------- Skills routes -----------------
 router.get(
