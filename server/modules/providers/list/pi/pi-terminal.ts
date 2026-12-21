@@ -13,6 +13,9 @@ import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 const switching = new Set<string>();
 const starting = new Map<string, Promise<AgentPane>>();
+const interrupting = new Map<string, Promise<boolean>>();
+
+type PiSession = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
 function windowName(id: string) {
   return 'ah-pi-' + id;
@@ -20,6 +23,50 @@ function windowName(id: string) {
 
 async function findWindow(id: string) {
   return (await tmuxService.listPanes()).find(pane => pane.windowName === windowName(id));
+}
+
+/** A failed Windows child can leave the tmux window open with its exit prompt. */
+export async function readPiTerminalFailure(paneId: string): Promise<string | undefined> {
+  const lines = await tmuxService.capturePane(paneId);
+  const exit = lines.findIndex(line => /^Pi exited \(\d+\)\. Press Enter to close this window\.$/.test(line.trim()));
+  if (exit < 0) return undefined;
+  return lines.slice(Math.max(0, exit - 4), exit).map(line => line.trim()).filter(Boolean).join(' ') || lines[exit].trim();
+}
+
+async function readActivity(session: PiSession, pane: AgentPane): Promise<'active' | 'idle' | undefined> {
+  if (pane.dead || pane.windowName !== windowName(session.session_id)) return undefined;
+  try {
+    const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
+    if (!slot) return undefined;
+    const file = piSessionFile(slot);
+    const status = readObjectRecord(JSON.parse(await readFile(file + '.live.json', 'utf8')));
+    if (typeof status?.id !== 'string' || typeof status.file !== 'string' || typeof status.busy !== 'boolean') return undefined;
+    const transcript = toLocalPath(status.file, { windowsClaude: process.platform !== 'win32' });
+    const matchesSession = session.provider_session_id
+      ? status.id === session.provider_session_id
+      : slot === session.session_id && transcript === file;
+    if (!matchesSession || (status.busy && await readPiTerminalFailure(pane.paneId))) return undefined;
+    return status.busy ? 'active' : 'idle';
+  } catch {
+    return undefined;
+  }
+}
+
+async function interruptTurn(id: string): Promise<boolean> {
+  const pane = await findWindow(id);
+  const session = sessionsDb.getSessionById(id);
+  if (!pane || session?.provider !== 'pi' || await readActivity(session, pane) !== 'active') return false;
+
+  // Pi handles a single Escape as its native interrupt, also in terminals
+  // that were launched before this server started.
+  await tmuxService.sendKeys(pane.paneId, ['Escape']);
+  const deadline = Date.now() + 8_000;
+  do {
+    await delay(200);
+    const current = await findWindow(id);
+    if (!current || current.dead || current.paneId !== pane.paneId || await readActivity(session, current) === 'idle') return true;
+  } while (Date.now() < deadline);
+  return false;
 }
 
 async function startWindow(id: string) {
@@ -83,6 +130,22 @@ export const piTerminal = {
     if (!pending) {
       pending = startWindow(id).finally(() => starting.delete(id));
       starting.set(id, pending);
+    }
+    return pending;
+  },
+
+  async activity(id: string) {
+    const session = sessionsDb.getSessionById(id);
+    if (session?.provider !== 'pi') return undefined;
+    const pane = await findWindow(id);
+    return pane ? readActivity(session, pane) : undefined;
+  },
+
+  interrupt(id: string): Promise<boolean> {
+    let pending = interrupting.get(id);
+    if (!pending) {
+      pending = interruptTurn(id).finally(() => interrupting.delete(id));
+      interrupting.set(id, pending);
     }
     return pending;
   },
@@ -174,10 +237,11 @@ export const piTerminal = {
   },
 
   async list() {
-    return (await tmuxService.listPanes()).flatMap(pane => {
+    const windows = (await tmuxService.listPanes()).flatMap(pane => {
       if (!pane.windowName.startsWith('ah-pi-')) return [];
       const session = sessionsDb.getSessionById(pane.windowName.slice('ah-pi-'.length));
       return session?.provider === 'pi' ? [{ session, pane }] : [];
     });
+    return Promise.all(windows.map(async entry => ({ ...entry, activity: await readActivity(entry.session, entry.pane) })));
   },
 };

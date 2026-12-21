@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, { mock } from 'node:test';
 
 import { closeConnection, initializeDatabase, openCodeDb, sessionsDb } from '@/modules/database/index.js';
-import { openCodeTerminal } from '@/modules/providers/index.js';
+import { openCodeTerminal, piTerminal } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -74,6 +74,31 @@ function startAndCompleteRun(connection: ReturnType<typeof createFakeSocket>) {
 }
 
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+
+test('Chat exposes and stops a Pi turn started in an owned terminal without a Chat run', async (t) => {
+  await withIsolatedDatabase(async () => {
+    const piId = 'terminal-pi';
+    sessionsDb.createAppSession(piId, 'pi', '/tmp/pi-project');
+    t.mock.method(piTerminal, 'activity', async (id: string) => id === piId ? 'active' as const : undefined);
+    const socket = createFakeSocket();
+    const abort = t.mock.fn(async () => true);
+    handleChatConnection(socket as never, { user: { id: 1 } } as never, {
+      runtime: { abort, hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never,
+    });
+
+    socket.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: piId }] }));
+    await settle();
+    assert.equal(socket.frames[0]?.kind, 'chat_subscribed');
+    assert.equal(socket.frames[0]?.isProcessing, true);
+    assert.equal(socket.frames[0]?.canInterrupt, true);
+    assert.equal(chatRunRegistry.getRun(piId), undefined);
+
+    socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: piId }));
+    await settle();
+    assert.deepEqual(abort.mock.calls.map(call => call.arguments), [['pi', piId]]);
+    assert.equal(socket.frames.length, 1);
+  });
+});
 
 test('a tab that subscribes during background work receives the run\'s later events', async () => {
   await withIsolatedDatabase(async () => {

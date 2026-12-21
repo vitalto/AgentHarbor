@@ -282,6 +282,14 @@ export const sessionsService = {
           ...(tasks.length > 0 && { tasks }), ...(activity === 'idle' && { background: true as const }) });
       }
     }
+    for (const { session, activity } of await piTerminal.list()) {
+      if (activity !== 'active' || runningById.has(session.session_id)) continue;
+      entries.push({
+        sessionId: session.session_id, provider: 'pi', terminalOnly: true, canInterrupt: true,
+        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+        statusText: 'Working in the terminal',
+      });
+    }
     for (const live of await listAntigravityLiveSessions()) {
       const session = sessionsDb.getSessionById(live.appSessionId)
         ?? (live.providerSessionId ? sessionsDb.getSessionByProviderSessionId(live.providerSessionId) : null);
@@ -981,11 +989,12 @@ export const sessionsService = {
         duplicateProcesses: false,
       });
     }
-    for (const { session, pane } of await piTerminal.list()) {
+    for (const { session, pane, activity } of await piTerminal.list()) {
       agents.push({
         sessionId: session.session_id, provider: 'pi', providerSessionId: session.provider_session_id ?? '',
         projectPath: session.project_path, title: session.custom_name, location: 'tmux',
-        windowName: pane.windowName, pid: pane.panePid, activity: 'unknown', duplicateProcesses: false,
+        windowName: pane.windowName, pid: pane.panePid, activity: activity === 'active' ? 'busy' : activity ?? 'unknown',
+        duplicateProcesses: false,
       });
     }
     return agents;

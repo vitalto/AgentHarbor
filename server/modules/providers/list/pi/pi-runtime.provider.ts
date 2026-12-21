@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
-import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
+import { piTerminal, readPiTerminalFailure } from '@/modules/providers/list/pi/pi-terminal.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { createTranscriptTail, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
 import type { AgentPane } from '@/modules/tmux/index.js';
@@ -46,12 +46,8 @@ async function checkTerminal(pane: AgentPane) {
   if (!current || current.windowName !== pane.windowName) {
     throw new Error('The Pi terminal closed or changed conversations.');
   }
-  const lines = await tmuxService.capturePane(pane.paneId);
-  const failure = lines.findIndex(line => /^Pi exited \(\d+\)\. Press Enter to close this window\.$/.test(line.trim()));
-  if (failure >= 0) {
-    const detail = lines.slice(Math.max(0, failure - 4), failure).map(line => line.trim()).filter(Boolean).join(' ');
-    throw new Error(detail || lines[failure].trim());
-  }
+  const failure = await readPiTerminalFailure(pane.paneId);
+  if (failure) throw new Error(failure);
 }
 
 /** Submit normal Chat turns to the Pi process that owns the interactive Shell. */
@@ -165,7 +161,7 @@ export const piRuntime: IProviderRuntime = {
 
   async abort(sessionId) {
     const turn = turns.get(sessionId);
-    if (!turn) return false;
+    if (!turn) return piTerminal.interrupt(sessionId);
     turn.cancel = true;
     return Promise.race([turn.done.then(() => true), delay(10_000, false, { ref: false })]);
   },

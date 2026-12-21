@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 
 import { openCodeDb, sessionsDb } from '@/modules/database/index.js';
-import { openCodeInputDigest, openCodeTerminal, providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { openCodeInputDigest, openCodeTerminal, piTerminal, providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
@@ -657,12 +657,14 @@ async function handleChatAbort(
 
   const run = chatRunRegistry.getRun(sessionId);
   const provider = sessionsDb.getSessionById(sessionId)?.provider;
-  if (provider === 'opencode') {
+  if (provider === 'opencode' || provider === 'pi') {
     try {
-      if (!await dependencies.runtime.abort('opencode', sessionId)) throw Error('OpenCode has no verified active turn.');
+      if (!await dependencies.runtime.abort(provider, sessionId)) {
+        throw Error(provider === 'pi' ? 'Pi has no verified active turn to stop.' : 'OpenCode has no verified active turn.');
+      }
       if (run?.status === 'running') chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
     } catch (error) {
-      sendProtocolError(ws, 'TUI_NOT_AVAILABLE', error instanceof Error ? error.message : 'OpenCode interrupt unavailable.', sessionId);
+      sendProtocolError(ws, 'TUI_NOT_AVAILABLE', error instanceof Error ? error.message : 'Terminal interrupt unavailable.', sessionId);
     }
     return;
   }
@@ -788,10 +790,12 @@ async function handleChatSubscribe(
     // Live tmux session: stream what Claude does there (even when typed elsewhere) to this socket.
     dependencies.terminal?.watch(sessionId, ws);
 
-    const native = sessionsDb.getSessionById(sessionId)?.provider === 'opencode';
-    const activity = native ? await openCodeTerminal.activity(sessionId) : undefined;
+    const provider = sessionsDb.getSessionById(sessionId)?.provider;
+    const native = provider === 'opencode';
     const run = chatRunRegistry.getRun(sessionId);
     const appRunActive = run?.status === 'running';
+    const activity = native ? await openCodeTerminal.activity(sessionId)
+      : provider === 'pi' && !appRunActive ? await piTerminal.activity(sessionId) : undefined;
     const isProcessing = appRunActive || activity === 'active' || activity === 'waiting';
 
     // Future live events for this run should land on the socket that asked —
