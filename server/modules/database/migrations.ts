@@ -402,7 +402,7 @@ const addProviderSessionIdMapping = (db: Database): void => {
   db.exec(`
     UPDATE sessions
     SET provider_session_id = session_id
-    WHERE provider_session_id IS NULL AND provider <> 'opencode';
+    WHERE provider_session_id IS NULL AND provider NOT IN ('opencode', 'pi');
 
     -- Older bootstraps treated an unbound app id as a native OpenCode id.
     UPDATE sessions

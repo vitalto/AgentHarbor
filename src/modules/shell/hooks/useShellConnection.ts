@@ -64,6 +64,12 @@ export function useShellConnection({
         return;
       }
 
+      if (message.type === 'terminal-exit') {
+        suppressAutoConnectRef.current = true;
+        setIsConnected(false);
+        return;
+      }
+
       if (message.type === 'error') {
         // The server sends this instead of attaching, then keeps the socket
         // open — so without writing it out the terminal just stays blank
@@ -80,8 +86,8 @@ export function useShellConnection({
   );
 
   const connectWebSocket = useCallback(
-    (isConnectionLocked = false) => {
-      if ((connectingRef.current && !isConnectionLocked) || isConnecting || isConnected) {
+    (startPi: boolean) => {
+      if (isConnecting || isConnected) {
         return;
       }
 
@@ -119,6 +125,7 @@ export function useShellConnection({
               projectPath: currentProject.fullPath || currentProject.path || '',
               sessionId,
               isPlainShell: sessionId === null,
+              ...(selectedSessionRef.current?.__provider === 'pi' && (startPi || autoConnect) && { startPi: true }),
               loginProvider,
               cols: currentTerminal.cols,
               rows: currentTerminal.rows,
@@ -150,6 +157,7 @@ export function useShellConnection({
       }
     },
     [
+      autoConnect,
       clearTerminalScreen,
       fitAddonRef,
       handleSocketMessage,
@@ -164,7 +172,7 @@ export function useShellConnection({
     ],
   );
 
-  const connectToShell = useCallback(() => {
+  const connectToShell = useCallback((startPi = true) => {
     if (!isInitialized || isConnected || isConnecting || connectingRef.current) {
       return;
     }
@@ -172,7 +180,7 @@ export function useShellConnection({
     suppressAutoConnectRef.current = false;
     connectingRef.current = true;
     setIsConnecting(true);
-    connectWebSocket(true);
+    connectWebSocket(startPi);
   }, [connectWebSocket, isConnected, isConnecting, isInitialized]);
 
   const disconnectFromShell = useCallback((options?: { suppressAutoConnect?: boolean }) => {
@@ -198,7 +206,7 @@ export function useShellConnection({
       return;
     }
 
-    connectToShell();
+    connectToShell(false);
   }, [autoConnect, connectToShell, isConnected, isConnecting, isInitialized]);
 
   return {

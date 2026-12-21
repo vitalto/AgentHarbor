@@ -429,6 +429,7 @@ export const api = {
       provider: string;
       projectPath: string;
       initialMessage?: unknown;
+      model?: string;
     }) => post('/api/providers/sessions', payload),
     agentWindows: () => get('/api/providers/agents/windows'),
     openAgentWindow: (sessionId: string) =>
@@ -443,6 +444,7 @@ export const api = {
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/move-to-tmux`, { force }),
     closeAgentWindow: (sessionId: string, force = false) =>
       del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/window${force ? '?force=true' : ''}`),
+    piTranscript: (sessionId: string) => get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pi-transcript`),
     sessionMessages: (
       sessionId: string,
       pagination: { limit?: number | null; offset?: number } = {},

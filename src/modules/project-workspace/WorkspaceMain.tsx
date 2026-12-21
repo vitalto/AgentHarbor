@@ -58,6 +58,17 @@ function WorkspaceMain({
   onRenameSession,
 }: WorkspaceMainProps) {
   const preferences = useUiPreferences();
+  // Defer Shell mounting until the router has selected the requested session.
+  const [terminalSessionId, setTerminalSessionId] = useState<string | null>(null);
+  // Grant automatic Pi startup only for the session explicitly opened in this page.
+  const [explicitTerminalId, setExplicitTerminalId] = useState<string | null>(null);
+  useEffect(() => {
+    if (terminalSessionId && selectedSession?.id === terminalSessionId) {
+      setTerminalSessionId(null);
+      setExplicitTerminalId(terminalSessionId);
+      setActiveTab('shell');
+    }
+  }, [terminalSessionId, selectedSession?.id, setActiveTab]);
   const { plugins, loading: pluginsLoading } = usePlugins();
 
   // The last tab is remembered across reloads; a plugin tab whose plugin was
@@ -149,7 +160,10 @@ function WorkspaceMain({
                 ws={ws}
                 sendMessage={sendMessage}
                 onFileOpen={handleFileOpen}
-                onOpenTerminal={() => setActiveTab('shell')}
+                onOpenTerminal={() => {
+                  setExplicitTerminalId(selectedSession?.id ?? null);
+                  setActiveTab('shell');
+                }}
                 onNavigateToSession={onNavigateToSession}
                 onSessionEstablished={onSessionEstablished}
                 onShowSettings={onShowSettings}
@@ -179,6 +193,7 @@ function WorkspaceMain({
                 session={selectedSession}
                 showHeader={false}
                 isActive={activeTab === 'shell'}
+                autoConnect={selectedSession?.__provider !== 'pi' || explicitTerminalId === selectedSession.id}
               />
             </div>
           )}
@@ -201,6 +216,15 @@ function WorkspaceMain({
                 pluginName={activeTab.replace('plugin:', '')}
                 selectedProject={selectedProject}
                 selectedSession={selectedSession}
+                onOpenSession={(id) => {
+                  if (selectedSession?.id === id) {
+                    setExplicitTerminalId(id);
+                    setActiveTab('shell');
+                  } else {
+                    setTerminalSessionId(id);
+                    onNavigateToSession(id);
+                  }
+                }}
               />
             </div>
           )}

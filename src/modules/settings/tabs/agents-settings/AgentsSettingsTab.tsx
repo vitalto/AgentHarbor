@@ -20,6 +20,7 @@ const PROVIDER_CATEGORIES: Record<AgentProvider, AgentCategory[]> = {
   codex: ['account', 'runtime', 'mcp', 'skills'],
   opencode: ['account', 'runtime', 'mcp', 'skills'],
   antigravity: ['account', 'runtime', 'mcp', 'skills'],
+  pi: [],
 };
 
 /** Rendered by Settings for the "agents" tab, showing the settings supported by each CLI. */
@@ -31,11 +32,14 @@ export default function AgentsSettingsTab({
   projects,
 }: AgentsSettingsTabProps) {
   // Inspecting another agent's settings must not switch the active chat.
-  const [selectedAgent, setSelectedAgent] = useState<AgentProvider>(readSelectedProvider);
+  const [selectedAgent, setSelectedAgent] = useState<Exclude<AgentProvider, 'pi'>>(() => {
+    const provider = readSelectedProvider();
+    return provider === 'pi' ? 'claude' : provider;
+  });
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
   const categories = PROVIDER_CATEGORIES[selectedAgent];
 
-  function selectAgent(agent: AgentProvider) {
+  function selectAgent(agent: Exclude<AgentProvider, 'pi'>) {
     setSelectedAgent(agent);
     if (!PROVIDER_CATEGORIES[agent].includes(selectedCategory)) setSelectedCategory('account');
   }
@@ -44,7 +48,7 @@ export default function AgentsSettingsTab({
     <div className="-mx-4 -mb-4 -mt-2 flex min-h-[300px] min-w-0 flex-col overflow-hidden md:-mx-6 md:-mb-6 md:-mt-2 md:min-h-[500px]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex gap-2 px-3 py-2 md:px-4">
-          {LLM_PROVIDERS.map((agent) => (
+          {LLM_PROVIDERS.filter(agent => agent !== 'pi').map((agent) => (
             <Button
               key={agent}
               size="sm"

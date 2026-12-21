@@ -1,6 +1,7 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
 
+import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
 import { openCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { extractCodexSearchableMessage } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { stripAnsiSequences } from '@/shared/utils.js';
@@ -15,7 +16,7 @@ import {
 import { scanTranscriptLines } from '@/modules/providers/services/transcript-line-scanner.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex' | 'opencode';
+type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'pi';
 
 type SessionConversationMatch = {
   role: string;
@@ -88,7 +89,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode', 'pi']);
 const MAX_MATCHES_PER_SESSION = 2;
 const UNKNOWN_PROJECT_KEY = '__unknown_project__';
 
@@ -98,6 +99,14 @@ const INTERNAL_CONTENT_PREFIXES = [
   'Invalid API key',
   '[Request interrupted',
 ] as const;
+
+function extractPiSearchableMessage(entry: AnyRecord) {
+  const message = entry.message;
+  if (entry.type !== 'message' || !message || !['user', 'assistant'].includes(message.role)) return null;
+  const text = typeof message.content === 'string' ? message.content
+    : Array.isArray(message.content) ? message.content.filter((part: AnyRecord) => part?.type === 'text').map((part: AnyRecord) => part.text).join('\n') : '';
+  return text ? { role: message.role, text } : null;
+}
 
 function normalizeComparablePath(inputPath: string): string {
   if (!inputPath || typeof inputPath !== 'string') {
@@ -362,7 +371,7 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
       continue;
     }
 
-    const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
+    const absoluteJsonlPath = rawJsonlPath ? path.resolve(provider === 'pi' ? resolvePiTranscript(row.session_id, rawJsonlPath) : rawJsonlPath) : '';
     if (provider !== 'opencode' && !fsSync.existsSync(absoluteJsonlPath)) {
       continue;
     }
@@ -545,7 +554,7 @@ function collectSessionMatches(
   };
 
   const provider = sessionsForFile[0].provider;
-  const codexThread = sessionsForFile[0].provider_session_id || sessionsForFile[0].session_id;
+  const nativeId = sessionsForFile[0].provider_session_id || sessionsForFile[0].session_id;
   for (const line of lines) {
     let entry: AnyRecord;
     try {
@@ -554,13 +563,14 @@ function collectSessionMatches(
       continue;
     }
 
-    const entrySessionId = provider === 'codex' ? codexThread : entry.sessionId;
+    const entrySessionId = provider === 'codex' || provider === 'pi' ? nativeId : entry.sessionId;
     if (!entrySessionId || !providerToInternalId.has(entrySessionId)) {
       continue;
     }
 
     const searchableMessage = provider === 'opencode' ? { role: entry.role, text: entry.content }
-      : provider === 'codex' ? extractCodexSearchableMessage(entry) : extractClaudeSearchableMessage(entry);
+      : provider === 'codex' ? extractCodexSearchableMessage(entry)
+        : provider === 'pi' ? extractPiSearchableMessage(entry) : extractClaudeSearchableMessage(entry);
     if (!searchableMessage) {
       continue;
     }

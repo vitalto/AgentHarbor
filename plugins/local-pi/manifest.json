@@ -1,0 +1,9 @@
+{
+  "name": "local-pi",
+  "displayName": "Pi",
+  "description": "Choose a LocalAgentLab profile and open the Pi terminal in this project.",
+  "version": "0.1.0",
+  "type": "module",
+  "slot": "tab",
+  "entry": "index.js"
+}

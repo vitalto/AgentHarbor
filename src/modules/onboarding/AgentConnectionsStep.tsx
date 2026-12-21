@@ -25,7 +25,7 @@ export default function AgentConnectionsStep({
       </div>
 
       <div className="-mr-1 max-h-[38vh] space-y-2 overflow-y-auto pr-1">
-        {LLM_PROVIDERS.map((provider) => (
+        {LLM_PROVIDERS.filter(provider => provider !== 'pi').map((provider) => (
           <AgentConnectionCard
             key={provider}
             provider={provider}

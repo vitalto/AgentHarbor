@@ -17,6 +17,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // xhigh-capable models alone, but listing it here keeps a stored ultracode
   // selection from being reset during catalog hydration.
   claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+  pi: [],
   antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 
@@ -36,6 +37,7 @@ const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-
 const FALLBACK_PERMISSION_MODES: Partial<Record<LLMProvider, PermissionMode[]>> = {
   codex: ['default'],
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+  pi: ['default'],
   antigravity: ['default', 'acceptEdits', 'auto', 'plan'],
 };
 
@@ -560,7 +562,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
     sessionId?: string | null,
   ) => {
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    if (!normalizedSessionId || targetProvider !== 'opencode') setStoredProviderModel(targetProvider, model);
+    if (targetProvider !== 'pi' && (!normalizedSessionId || targetProvider !== 'opencode')) setStoredProviderModel(targetProvider, model);
     if (!normalizedSessionId) {
       return { scope: 'default' as const, model };
     }

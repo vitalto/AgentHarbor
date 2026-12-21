@@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export type LLMProvider = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi';
 
 /**
  * One selectable model row in a provider model catalog.
@@ -950,6 +950,8 @@ export type ProviderAuthSubscriptionOverride = {
  * credential state for each provider.
  */
 export type ProviderAuthStatus = {
+  /** Pi launch preflight detected a LocalAgentLab lock or an occupied local backend port. */
+  localBackendBusy?: boolean;
   installed: boolean;
   provider: LLMProvider;
   authenticated: boolean;

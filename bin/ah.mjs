@@ -12,10 +12,12 @@ const HELP = `Usage: ah <command> [options]
   ls [--project P] [--recent N]    Live agent windows (or the N most recent conversations)
   new [--provider claude|codex|opencode|antigravity] [--project P] [--trust-folder] [text]
                                    Start a session (project defaults to the current directory)
+  new --provider pi --model PROFILE [--project P]
+                                   Open a Pi terminal (PROFILE+context enables Context Mode)
   send <session> [text]            Send a message; a busy session queues it
   read <session> [--last N]        Last N messages (default 10)
   usage [session]                  Context use (default: the calling agent session)
-  models [--provider claude|codex|opencode|antigravity] [--project P]
+  models [--provider claude|codex|opencode|antigravity|pi] [--project P]
                                    Models and effort levels for --model / --effort
   notify [--title T] [text]        Push a notification to the user's subscribed browsers;
                                    inside an agent session it opens that session's chat
@@ -153,9 +155,19 @@ const commands = {
 
   async new(config, { values, positionals }) {
     const project = await findProject(config, values.project);
+    const provider = values.provider ?? config.provider;
+    if (provider === 'pi') {
+      if (!values.model || positionals.length) fail('Use ah new --provider pi --model PROFILE and send prompts in the session Terminal.');
+      const { sessionId } = await api(config, 'POST', '/providers/sessions', {
+        provider, projectPath: project.fullPath, model: values.model, initialMessage: 'Pi ' + values.model,
+      });
+      await api(config, 'POST', `/providers/sessions/${sessionId}/window`);
+      console.log(`${sessionId} terminal in ${project.displayName}`);
+      return;
+    }
     const content = await readMessageText(positionals);
     const { sessionId } = await api(config, 'POST', '/providers/sessions', {
-      provider: values.provider ?? config.provider,
+      provider,
       projectPath: project.fullPath,
       initialMessage: content,
       ...(values['trust-folder'] ? { trustFolder: true } : {}),

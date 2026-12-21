@@ -541,7 +541,7 @@ async function dispatchRun(
   // Record what this turn runs with so reopening the session later restores the
   // same model and reasoning effort, and so the resume path has a
   // session-scoped model answer to use.
-  if (provider !== 'opencode' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
+  if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
     providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
   }
   if (provider !== 'opencode' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {

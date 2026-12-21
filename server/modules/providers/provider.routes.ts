@@ -357,7 +357,7 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
 
 const parseProvider = (value: unknown): LLMProvider => {
   const normalized = normalizeProviderParam(value);
-  if (normalized === 'claude' || normalized === 'codex' || normalized === 'opencode' || normalized === 'antigravity') {
+  if (normalized === 'claude' || normalized === 'codex' || normalized === 'opencode' || normalized === 'antigravity' || normalized === 'pi') {
     return normalized;
   }
 
@@ -755,6 +755,9 @@ router.post(
       const applied = await openCodeTerminal.select(sessionId, { model });
       return res.json(createApiSuccessResponse({ ...applied, provider, sessionId, source: 'provider' }));
     }
+    if (provider === 'pi' && !await sessionsService.isPiProfile(model)) {
+      throw new AppError('Choose an available Pi profile.', { code: 'PI_PROFILE_REQUIRED', statusCode: 400 });
+    }
     const stored = providerModelsService.setSessionModel(provider, sessionId, model);
     // A session row only exists once the gateway has allocated one. Report the
     // selection back either way so the client can hold it until the first send.
@@ -935,7 +938,11 @@ router.post(
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
     const trustFolder = parseOptionalBodyBoolean(body.trustFolder, 'trustFolder');
-    const result = sessionsService.createAppSession(provider, projectPath, initialMessage, { trustFolder });
+    const model = typeof body.model === 'string' ? body.model : undefined;
+    if (provider === 'pi' && !await sessionsService.isPiProfile(model)) {
+      throw new AppError('Choose an available Pi profile.', { code: 'PI_PROFILE_REQUIRED', statusCode: 400 });
+    }
+    const result = sessionsService.createAppSession(provider, projectPath, initialMessage, { trustFolder, model });
     res.status(201).json(createApiSuccessResponse(result));
   }),
 );
@@ -963,6 +970,15 @@ router.get(
   asyncHandler(async (_req: Request, res: Response) => {
     const sessions = sessionsService.listArchivedSessions();
     res.json(createApiSuccessResponse({ sessions }));
+  }),
+);
+
+router.get(
+  '/sessions/:sessionId/pi-transcript',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const file = sessionsService.getPiTranscript(sessionId);
+    res.download(file, sessionId + '.pi.jsonl', { dotfiles: 'allow' });
   }),
 );
 

@@ -42,6 +42,7 @@ const reconcileIndexedTranscripts = async (): Promise<number> => {
   const missingTranscripts = indexedTranscripts.filter((_, index) => !transcriptExists[index]);
 
   for (const { session_id: sessionId, provider, jsonl_path: jsonlPath } of missingTranscripts) {
+    if (provider === 'pi') continue;
     if (provider === 'codex' || isManagedClaudeTranscript(jsonlPath)) {
       const recovered = await recoverSessionTranscript(jsonlPath);
       if (provider === 'codex' && recovered && recovered !== jsonlPath) {
@@ -99,6 +100,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     codex: 0,
     opencode: 0,
     antigravity: 0,
+    pi: 0,
   };
   const failures: string[] = [];
 

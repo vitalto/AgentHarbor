@@ -297,7 +297,11 @@ function ModelsContent({
       const result = await onSelectProviderModel(currentProvider, model, currentSessionId);
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
-        setSelectionNotice(currentProvider === 'opencode' ? `OpenCode selected ${result.model}.` : `This session switches to ${result.model} with your next message.`);
+        setSelectionNotice(currentProvider === 'pi'
+          ? `Profile ${result.model} saved. Open the Pi terminal to continue.`
+          : currentProvider === 'opencode'
+            ? `OpenCode selected ${result.model}.`
+            : `This session switches to ${result.model} with your next message.`);
         return;
       }
 
@@ -346,7 +350,7 @@ function ModelsContent({
             </p>
           )}
         </div>
-        <Button
+        {currentProvider !== 'pi' && <Button
           type="button"
           variant="outline"
           size="sm"
@@ -355,7 +359,7 @@ function ModelsContent({
         >
           <Plus className="h-3.5 w-3.5" />
           Manage models
-        </Button>
+        </Button>}
       </div>
 
       {effortLevels.length > 0 && (
@@ -461,6 +465,8 @@ function ModelsContent({
       <p className="shrink-0 text-[11px] leading-4 text-muted-foreground">
         {selectionNotice ? (
           <span className="text-foreground">{selectionNotice}</span>
+        ) : currentProvider === 'pi' ? (
+          'Select the profile for this Pi session. To use a different profile later, start a separate session.'
         ) : hasConcreteSessionId ? (
           t('chat:misc.choiceSavedSession')
         ) : (

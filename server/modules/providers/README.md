@@ -1,4 +1,4 @@
-﻿# Providers Module Guide
+# Providers Module Guide
 
 This file documents the current provider contract in `server/modules/providers`.
 Keep it current whenever provider wiring, skill discovery, or session sync
@@ -39,7 +39,7 @@ The services that consume them are:
 Live execution is consumed through `providerRuntimeService`, which resolves the
 provider-owned runtime through the same `providerRegistry` as every other facet.
 
-The registered providers are `claude`, `codex`, `opencode`, and `antigravity`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
+The registered providers are `claude`, `codex`, `opencode`, `antigravity`, and `pi`. Codex chat drives the interactive CLI in tmux. A new pane identifies its native thread through its terminal title. Resuming a closed pane uses that exact ID. The runtime tails appended rollout rows through the history decoder. `AH_CODEX_CMD` selects the CLI and `AH_CODEX_HOME` selects its home, including Windows homes mounted in WSL. Its synchronizer also indexes conversations opened outside AgentHarbor.
 
 OpenCode chat launches the actual v2 TUI in tmux. An observer in that pane reports the
 native route, accepted input and live state. Chat and Shell use the same pane. Its
@@ -49,6 +49,8 @@ Antigravity chat launches `agy` in tmux with a session-only `--settings` file wh
 command (`bin/agentharbor-antigravity-telemetry.mjs`) records live state telemetry per pane
 without modifying `~/.gemini/antigravity-cli/settings.json`. History and indexing read
 `conversation_summaries.db` (read-only) and `brain/<id>/.system_generated/logs/transcript_full.jsonl`.
+
+Pi runs the Windows LocalAgentLab launcher in a tmux pane and uses the standard Shell PTY. Its session adapter indexes native JSONL, including history before compaction. The separate [Pi plugin](../../../plugins/local-pi/README.md) selects profiles and opens terminals through the session gateway.
 
 Provider ids in the original upstream contract were:
 
@@ -76,7 +78,7 @@ server/modules/providers/list/<provider>/
   <provider>-session-synchronizer.provider.ts
 ```
 
-The existing provider folders are `claude`, `codex`, and `opencode`.
+The provider folders are `claude`, `codex`, `opencode`, `antigravity`, and `pi`.
 
 Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
 session facets. Runtime adapters receive registry-backed model and session

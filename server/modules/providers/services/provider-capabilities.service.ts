@@ -48,6 +48,20 @@ type ProviderCapabilities = {
  * The capability matrix mirrors what the runtime actually implements today.
  */
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
+  pi: {
+    provider: 'pi',
+    permissionModes: [],
+    defaultPermissionMode: 'default',
+    supportsImages: false,
+    supportsFiles: false,
+    supportsAbort: false,
+    supportsPermissionRequests: false,
+    supportsTokenUsage: false,
+    supportsEffort: false,
+    effortLevels: [],
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+  },
   antigravity: {
     provider: 'antigravity',
     permissionModes: ['default', 'acceptEdits', 'auto', 'plan'],

@@ -5,6 +5,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { openCodeDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
+import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
+import { inspectPi, piCatalog } from '@/modules/providers/list/pi/pi-bridge.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
@@ -363,6 +366,13 @@ export const sessionsService = {
     return providerRegistry.resolveProvider(providerName).sessions.normalizeMessage(raw, sessionId);
   },
 
+  /** Checks the LocalAgentLab allowlist for the session gateway. */
+  async isPiProfile(model?: string): Promise<boolean> {
+    if (!model) return false;
+    const inventory = await inspectPi().catch(() => null);
+    return inventory !== null && piCatalog(inventory).OPTIONS.some(option => option.value === model);
+  },
+
   /**
    * Allocates a stable app-facing session id before any provider run happens.
    *
@@ -380,7 +390,7 @@ export const sessionsService = {
     provider: LLMProvider,
     projectPath: string,
     initialMessage: string,
-    options: { trustFolder?: boolean } = {},
+    options: { trustFolder?: boolean; model?: string } = {},
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
     if (!normalizedProjectPath) {
@@ -392,7 +402,7 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildSessionNameFromMessage(initialMessage);
-    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, provider === 'pi' ? options.model : undefined);
     if (provider === 'claude' && options.trustFolder) {
       trustFolderOnNextStart(sessionId);
     }
@@ -536,6 +546,15 @@ export const sessionsService = {
     }
 
     return sessions.resolveEditAnchor(sessionId, anchorId);
+  },
+
+  /** Native Pi history export for the authenticated Providers route. Includes the session tree and state records. */
+  getPiTranscript(sessionId: string): string {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (session?.provider !== 'pi' || !session.jsonl_path) {
+      throw new AppError('Pi session transcript not found.', { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    return resolvePiTranscript(sessionId, session.jsonl_path);
   },
 
   async fetchHistory(
@@ -846,6 +865,10 @@ export const sessionsService = {
       return { sessionId, action: 'deleted', deletedFromDisk: false };
     }
     let removedFromDisk = false;
+    if (session.provider === 'pi') {
+      throw new AppError('Pi session archives are retained. Archive the session to hide it.', { code: 'PI_ARCHIVE_RETAINED', statusCode: 409 });
+    }
+
     if (options.deletedFromDisk) {
       // Every file the conversation has lived in, not just the one the row
       // points at now: editing a message on a provider that rewinds by
@@ -958,6 +981,13 @@ export const sessionsService = {
         duplicateProcesses: false,
       });
     }
+    for (const { session, pane } of await piTerminal.list()) {
+      agents.push({
+        sessionId: session.session_id, provider: 'pi', providerSessionId: session.provider_session_id ?? '',
+        projectPath: session.project_path, title: session.custom_name, location: 'tmux',
+        windowName: pane.windowName, pid: pane.panePid, activity: 'unknown', duplicateProcesses: false,
+      });
+    }
     return agents;
   },
 
@@ -975,6 +1005,7 @@ export const sessionsService = {
     try {
       if (current.provider === 'opencode') throw new AgentWindowError('Start a new OpenCode session to retain this conversation.');
       if (current.provider === 'antigravity') throw new AgentWindowError('Start a new Antigravity session to keep this conversation in history.');
+      if (current.provider === 'pi') throw new AgentWindowError('Create a separate Pi session from the Pi panel.');
       if (current.provider === 'codex') {
         throw new AgentWindowError('Start a new Codex session to keep this conversation in history.');
       }
@@ -1004,6 +1035,7 @@ export const sessionsService = {
     try {
       if (sessionsDb.getSessionById(sessionId)?.provider === 'opencode') return await openCodeTerminal.close(sessionId);
       if (sessionsDb.getSessionById(sessionId)?.provider === 'antigravity') return await closeAntigravityWindow(sessionId);
+      if (sessionsDb.getSessionById(sessionId)?.provider === 'pi') return await piTerminal.close(sessionId);
       if (sessionsDb.getSessionById(sessionId)?.provider === 'codex') return await closeCodexWindow(sessionId);
       return await closeAgentWindow(sessionId, options);
     } catch (error) {
@@ -1022,6 +1054,7 @@ export const sessionsService = {
   async moveAgentToTmux(sessionId: string, options: { force?: boolean } = {}): Promise<{ sessionId: string; windowName: string }> {
     try {
       const provider = sessionsDb.getSessionById(sessionId)?.provider;
+      if (provider === 'pi') return { sessionId, windowName: (await piTerminal.ensure(sessionId)).windowName };
       const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId)
         : provider === 'antigravity' ? await ensureAntigravityWindow(sessionId)
         : provider === 'codex' ? await ensureCodexWindow(sessionId)
@@ -1046,6 +1079,7 @@ export const sessionsService = {
   async openAgentWindow(sessionId: string): Promise<{ sessionId: string; windowName: string }> {
     try {
       const provider = sessionsDb.getSessionById(sessionId)?.provider;
+      if (provider === 'pi') return { sessionId, windowName: (await piTerminal.ensure(sessionId)).windowName };
       const pane = provider === 'opencode' ? await openCodeTerminal.ensure(sessionId)
         : provider === 'antigravity' ? await ensureAntigravityWindow(sessionId)
         : provider === 'codex' ? await ensureCodexWindow(sessionId)

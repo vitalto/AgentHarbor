@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { piCatalog, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
+import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+
+test('Pi catalog follows launcher profiles and requires an explicit selection', () => {
+  const inventory = { profiles: ['Fast', 'NewProfile'], contextMode: false, installed: true, busy: false };
+  assert.deepEqual(piCatalog(inventory).OPTIONS.map(option => option.value), ['Fast', 'NewProfile']);
+  assert.deepEqual(piCatalog({ ...inventory, contextMode: true }).OPTIONS.map(option => option.value),
+    ['Fast', 'Fast+context', 'NewProfile', 'NewProfile+context']);
+  assert.equal(piCatalog(inventory).DEFAULT, '');
+  assert.throws(() => piSessionFile('../another-session'), /Invalid Pi session id/);
+});
+
+test('Pi indexes the native id once and serves chronology across compaction and branches after restart', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ah-pi-history-'));
+  const keys = ['DATABASE_PATH', 'AH_STATE_DIR', 'AH_PI_HISTORY_ROOTS'] as const;
+  const previous = keys.map(key => process.env[key]);
+  t.after(async () => {
+    closeConnection();
+    for (const [index, key] of keys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  closeConnection();
+  const source = path.join(root, 'history');
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  process.env.AH_STATE_DIR = root;
+  process.env.AH_PI_HISTORY_ROOTS = source;
+  await writeFile(process.env.DATABASE_PATH, '', { flag: 'wx' });
+  await initializeDatabase();
+  const nativeId = '435c7468-9d4f-4b2f-b622-17e34a4e82f4';
+  const appId = 'af5a0135-53d2-48aa-9b9b-4bfba652d480';
+  const transcript = [
+    { type: 'session', id: nativeId, version: 3, cwd: root, timestamp: '2025-01-01T10:00:00Z' },
+    { type: 'message', id: 'm1', parentId: null, message: { role: 'user', content: 'first prompt' } },
+    { type: 'message', id: 'm2', parentId: 'm1', message: { role: 'assistant', content: [
+      { type: 'toolCall', id: 'read1', name: 'read', arguments: { path: 'example.txt' } },
+    ] } },
+    { type: 'message', id: 'm3', parentId: 'm2', message: { role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: 'tool output' }] } },
+    { type: 'compaction', id: 'm4', parentId: 'm3', summary: 'working context only', firstKeptEntryId: 'm3' },
+    { type: 'message', id: 'm5', parentId: 'm1', message: { role: 'assistant', content: 'branch reply' } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n';
+  const owned = piSessionFile(appId);
+  const external = path.join(source, 'original.jsonl');
+  await mkdir(path.dirname(owned), { recursive: true });
+  await mkdir(source);
+  await writeFile(owned, transcript);
+  await writeFile(external, transcript);
+  sessionsDb.createAppSession(appId, 'pi', root, 'Pi session', 'Fast');
+  await piSynchronizer.synchronize();
+  assert.equal(sessionsDb.getAllSessions().filter(row => row.provider === 'pi').length, 1);
+  assert.equal(sessionsDb.getSessionById(appId)?.provider_session_id, nativeId);
+  assert.deepEqual(sessionsDb.getSessionByProviderSessionId(nativeId)?.session_id, appId);
+  assert.throws(() => providerModelsService.setSessionModel('pi', appId, 'MuseDualQ5'), /Start a new Pi session/);
+
+  closeConnection();
+  await initializeDatabase();
+  await piSynchronizer.synchronize();
+  const history = await sessionsService.fetchHistory(appId, { limit: null });
+  assert.equal(history.total, 5);
+  assert.equal(history.messages[0]?.content, 'first prompt');
+  assert.equal(history.messages[1]?.toolId, 'read1');
+  assert.equal(history.messages[2]?.toolResult?.content, 'tool output');
+  assert.equal(history.messages[3]?.isCompactSummary, true);
+  assert.equal(history.messages[4]?.content, 'branch reply');
+  assert.deepEqual((await sessionsService.fetchHistory(appId, { limit: 1 })).messages.map(row => row.content), ['branch reply']);
+  assert.equal(await readFile(external, 'utf8'), transcript);
+  const externalId = 'c0d95f3a-350d-4817-a222-6abd3ef5e921';
+  const imported = transcript.replace(nativeId, externalId);
+  await writeFile(external, imported);
+  await piSynchronizer.synchronizeFile(external);
+  await rm(external);
+  assert.equal(await readFile(sessionsService.getPiTranscript(externalId), 'utf8'), imported);
+  assert.equal((await sessionsService.fetchHistory(externalId, { limit: null })).total, 5);
+  assert.equal(await readFile(sessionsService.getPiTranscript(appId), 'utf8'), transcript);
+  await assert.rejects(sessionsService.deleteOrArchiveSessionById(appId, { force: true, deletedFromDisk: true }),
+    /Pi session archives are retained/);
+});

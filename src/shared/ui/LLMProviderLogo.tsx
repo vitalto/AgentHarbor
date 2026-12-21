@@ -1,4 +1,4 @@
-import { Terminal } from 'lucide-react';
+import { Cpu, Terminal } from 'lucide-react';
 
 import type { LLMProvider } from '@/shared/types';
 import AntigravityLogo from '@/shared/ui/AntigravityLogo';
@@ -17,6 +17,7 @@ export function LLMProviderLogo({
 }: LLMProviderLogoProps) {
   if (provider === 'antigravity') return <AntigravityLogo className={className} />;
   if (provider === 'opencode') return <Terminal role="img" aria-label="OpenCode" className={className} />;
+  if (provider === 'pi') return <Cpu role="img" aria-label="Pi" className={className} />;
   if (provider === 'codex') return <CodexLogo className={className} />;
   return <ClaudeLogo className={className} />;
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { openCodeTerminal } from '@/modules/providers/index.js';
+import { openCodeTerminal, piTerminal } from '@/modules/providers/index.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import {
   ensureAntigravityWindow,
@@ -31,13 +31,14 @@ type ShellIncomingMessage = {
   sessionId?: string | null;
   isPlainShell?: boolean;
   loginProvider?: string;
+  startPi?: boolean;
 };
 
-type ShellAgentWindow = { pane: AgentPane; ownedPaneId?: string; windowsCodexPaneId?: string };
+type ShellAgentWindow = { isolatedViewer?: boolean; pane: AgentPane; ownedPaneId?: string; windowsCodexPaneId?: string };
 
 type ShellTmuxGateway = {
   /** Resolves as soon as the window exists, even while Claude is still starting (trust dialog etc.). */
-  ensureAgentWindow: (appSessionId: string) => Promise<ShellAgentWindow>;
+  ensureAgentWindow: (appSessionId: string, startPi?: boolean) => Promise<ShellAgentWindow>;
   hasSession: () => Promise<boolean>;
   listPanes: () => Promise<AgentPane[]>;
   newWindow: (input: { cwd: string; name: string; command: string; env?: Record<string, string> }) => Promise<AgentPane>;
@@ -55,8 +56,9 @@ type ShellWebSocketDependencies = {
 };
 
 const defaultTmuxGateway: ShellTmuxGateway = {
-  ensureAgentWindow: (id) => {
+  ensureAgentWindow: (id, startPi) => {
     const provider = sessionsDb.getSessionById(id)?.provider;
+    if (provider === 'pi') return piTerminal.openViewer(id, startPi === true).then(pane => ({ pane, ownedPaneId: pane.paneId, isolatedViewer: true }));
     if (provider === 'opencode') return openCodeTerminal.ensure(id).then(holder => ({ pane: holder.pane, ownedPaneId: holder.pane.paneId }));
     if (provider === 'antigravity') return ensureAntigravityWindow(id).then(live => ({ pane: live.pane, ownedPaneId: live.pane.paneId }));
     if (provider === 'codex') {
@@ -112,7 +114,18 @@ function viewerEnvironment(): NodeJS.ProcessEnv {
  * (the phone). destroy-unattached removes it as soon as this viewer detaches.
  * `-u`: the browser terminal is UTF-8 whatever the server's locale is.
  */
-function buildViewerArgs(gateway: ShellTmuxGateway, windowId: string, viewerName: string, paneId?: string): string[] {
+function buildViewerArgs(gateway: ShellTmuxGateway, windowId: string, viewerName: string, paneId?: string, isolatedViewer?: boolean): string[] {
+  if (isolatedViewer) {
+    // When Pi exits, the viewer must exit with it. A grouped viewer would fall back
+    // to another window in the managed session and could send keystrokes to it.
+    return [
+      '-u', ...gateway.socketArgs(), 'new-session', '-d', '-s', viewerName, '-n', 'placeholder',
+      ';', 'link-window', '-s', windowId, '-t', viewerName + ':1',
+      ';', 'unlink-window', '-k', '-t', viewerName + ':placeholder',
+      ';', 'set-option', '-t', viewerName, 'destroy-unattached', 'on',
+      ';', 'attach-session', '-t', viewerName,
+    ];
+  }
   return [
     '-u',
     ...gateway.socketArgs(),
@@ -200,14 +213,14 @@ async function ensurePlainShellWindow(gateway: ShellTmuxGateway, cwd: string, lo
 async function resolveTargetWindow(
   message: ShellIncomingMessage,
   gateway: ShellTmuxGateway,
-): Promise<{ windowId: string; paneId?: string; windowsCodexPaneId?: string }> {
+): Promise<{ windowId: string; paneId?: string; windowsCodexPaneId?: string; isolatedViewer?: boolean }> {
   const sessionId = readString(message.sessionId);
   if (sessionId && message.isPlainShell !== true) {
     if (!SAFE_SESSION_ID_PATTERN.test(sessionId)) {
       throw new Error('Invalid session ID');
     }
-    const pane = await gateway.ensureAgentWindow(sessionId);
-    return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId, windowsCodexPaneId: pane.windowsCodexPaneId };
+    const pane = await gateway.ensureAgentWindow(sessionId, message.startPi === true);
+    return { windowId: pane.pane.windowId, paneId: pane.ownedPaneId, windowsCodexPaneId: pane.windowsCodexPaneId, isolatedViewer: pane.isolatedViewer };
   }
 
   if (!(await gateway.hasSession())) {
@@ -252,16 +265,18 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
     let spawned: IPty;
     let windowId: string;
     let windowsCodexPaneId: string | undefined;
+    let isolatedViewer = false;
     const viewerName = `ah-v-${randomBytes(4).toString('hex')}`;
     try {
       const target = await resolveTargetWindow(message, gateway);
       windowId = target.windowId;
       windowsCodexPaneId = target.windowsCodexPaneId;
+      isolatedViewer = target.isolatedViewer === true;
       if (socketClosed || generation !== initGeneration) {
         return;
       }
       // The window keeps its own working directory; the viewer client only needs one that exists.
-      spawned = spawnPty('tmux', buildViewerArgs(gateway, windowId, viewerName, target.paneId), {
+      spawned = spawnPty('tmux', buildViewerArgs(gateway, windowId, viewerName, target.paneId, target.isolatedViewer), {
         name: 'xterm-256color',
         cols: terminalSize.cols,
         rows: terminalSize.rows,
@@ -283,6 +298,7 @@ export function handleShellConnection(ws: WebSocket, dependencies: ShellWebSocke
         return;
       }
       viewer = null;
+      if (isolatedViewer) sendFrame(ws, { type: 'terminal-exit' });
       sendFrame(ws, { type: 'output', data: `\r\n\x1b[33mtmux viewer exited (code ${exitCode})\x1b[0m\r\n` });
     });
   };

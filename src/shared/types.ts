@@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export type LLMProvider = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi';
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -1348,7 +1348,8 @@ export type ProviderAuthStatus = {
 };
 
 /** The authentication state of every CLI provider at once, keyed by LLMProvider, so onboarding and settings can render each provider's connected, loading and error state from one object returned by useProviderAuthStatus. */
-export type ProviderAuthStatusMap = Record<LLMProvider, ProviderAuthStatus>;
+export type ProviderAuthStatusMap = Record<Exclude<LLMProvider, 'pi'>, ProviderAuthStatus>
+  & Partial<Record<'pi', ProviderAuthStatus>>;
 
 // ---------------------------
 

@@ -34,6 +34,7 @@ const MODEL_PROVIDER_LABELS = {
   codex: "Codex",
   opencode: "OpenCode",
   antigravity: "Antigravity",
+  pi: "Pi",
 } satisfies Record<LLMProvider, string>;
 
 const readModelProvider = (value: unknown): LLMProvider => {

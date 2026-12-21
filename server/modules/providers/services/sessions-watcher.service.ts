@@ -5,6 +5,7 @@ import { promises as fsPromises } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 
 import { resolveOpenCodeProfile } from '@/modules/tmux/index.js';
+import { piHistoryRoots } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
 import { openCodeSynchronizer } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
@@ -194,9 +195,11 @@ async function onUpdate(
 export async function initializeSessionsWatcher(): Promise<void> {
   console.log('Setting up session watchers');
 
-  for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
+  const piRoots = piHistoryRoots();
+  const piPaths = [piRoots.managed, ...piRoots.sources].map(rootPath => ({ provider: 'pi' as const, rootPath }));
+  for (const { provider, rootPath } of [...PROVIDER_WATCH_PATHS, ...piPaths]) {
     try {
-      await fsPromises.mkdir(rootPath, { recursive: true });
+      if (provider !== 'pi' || rootPath === piRoots.managed) await fsPromises.mkdir(rootPath, { recursive: true });
 
       const watcher = chokidar.watch(rootPath, {
         ignored: WATCHER_IGNORED_PATTERNS,

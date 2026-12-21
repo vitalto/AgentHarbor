@@ -119,7 +119,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
     return null;
   }
 
-  const isAuthenticated = Boolean(loginProvider && providerAuthStatus[loginProvider].authenticated);
+  const isAuthenticated = Boolean(loginProvider && providerAuthStatus[loginProvider]?.authenticated);
 
   return (
     <div

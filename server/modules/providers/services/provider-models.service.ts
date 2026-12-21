@@ -156,7 +156,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   const getProviderModels = async (provider: LLMProvider, options?: ModelCatalogOptions): Promise<ProviderModelsDefinition> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels(options);
-    return mergeProviderModels(provider, predefined, catalog.listCustomProviderModels(provider));
+    return mergeProviderModels(provider, predefined, provider === 'pi' ? [] : catalog.listCustomProviderModels(provider));
   };
 
   const getCurrentActiveModel = async (
@@ -337,6 +337,11 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const recordedSelection = readRecordedSessionSelection(provider, normalizedSessionId);
     if (!recordedSelection) {
       return null;
+    }
+    if (provider === 'pi' && recordedSelection.model && recordedSelection.model !== normalizedModel) {
+      throw new AppError('Start a new Pi session to change the profile or Context Mode.', {
+        code: 'PI_PROFILE_LOCKED', statusCode: 409,
+      });
     }
 
     sessions.setSessionModel(normalizedSessionId, normalizedModel);

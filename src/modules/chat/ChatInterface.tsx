@@ -618,7 +618,12 @@ function ChatInterface({
           )}
           </div>
 
-          <ChatComposer
+          {provider === 'pi' && viewedSessionId ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border p-3">
+              <button type="button" className="rounded border border-border px-3 py-1.5" onClick={onOpenTerminal}>Open Pi terminal</button>
+              {!currentProviderModel && <button type="button" className="rounded border border-border px-3 py-1.5" onClick={showModelsModal}>Choose Pi profile</button>}
+            </div>
+          ) : <ChatComposer
           tuiPrompt={viewedTui.prompt}
           onCloseCodexQuestion={() => focusCodexQuestions('back')}
           onOpenTerminal={onOpenTerminal}
@@ -694,7 +699,7 @@ function ChatInterface({
           placeholder={t('input.placeholder', { provider: selectedProviderLabel })}
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
-        />
+        />}
         </div>
       </div>
 
