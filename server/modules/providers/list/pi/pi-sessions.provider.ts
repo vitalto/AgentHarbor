@@ -37,6 +37,8 @@ function normalizeMessage(raw: unknown, sessionId: string | null) {
     if (content.type === 'toolCall') {
       return [createNormalizedMessage({
         ...base, id: key, role, kind: 'tool_use', toolId: content.id, toolName: content.name, toolInput: content.arguments,
+        // Pi can persist a tool call proposed in an interrupted model response without executing it.
+        ...(message.stopReason === 'aborted' && { status: 'aborted' }),
       })];
     }
     if (content.type === 'thinking' && typeof content.thinking === 'string') {

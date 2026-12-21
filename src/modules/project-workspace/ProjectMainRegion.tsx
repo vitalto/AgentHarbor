@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
@@ -30,6 +30,7 @@ function ProjectMainRegion({
   } = useProjectMainState();
 
   const { pluginName: appPluginName } = useParams<{ pluginName?: string }>();
+  const { key: locationKey } = useLocation();
 
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);
@@ -39,7 +40,7 @@ function ProjectMainRegion({
     if (appPluginName && isMobile) {
       setSidebarOpen(false);
     }
-  }, [appPluginName, isMobile, setSidebarOpen]);
+  }, [appPluginName, isMobile, locationKey, setSidebarOpen]);
 
   const handleNavigateToSession = useCallback((
     targetSessionId: string,

@@ -7,6 +7,7 @@
  * machine-readable views of the same messages.
  */
 
+import { api } from '@/shared/api';
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
 import { buildTranscriptHtml } from '@/modules/chat/export/buildTranscriptHtml';
 import { buildTranscriptMarkdown } from '@/modules/chat/export/buildTranscriptMarkdown';
@@ -61,6 +62,13 @@ function downloadBlob(blob: Blob, filename: string): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/** Downloads the original Pi archive, retaining native records and branches. */
+export async function downloadPiSessionArchive(sessionId: string): Promise<void> {
+  const response = await api.providers.piTranscript(sessionId);
+  if (!response.ok) throw new Error('This session has no available Pi transcript.');
+  downloadBlob(await response.blob(), sessionId + '.pi.jsonl');
 }
 
 /** Builds the file's text without downloading it, so it can be asserted on. */

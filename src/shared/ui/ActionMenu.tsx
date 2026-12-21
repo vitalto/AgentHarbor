@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Loader2, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Loader2, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/shared/utils';
 import { Button } from '@/shared/ui/Button';
@@ -13,6 +13,8 @@ export type ActionMenuItem = {
   label: string;
   description?: string;
   icon?: LucideIcon;
+  iconContent?: React.ReactNode;
+  current?: boolean;
   onSelect: () => void;
   disabled?: boolean;
   loading?: boolean;
@@ -39,7 +41,7 @@ type ActionMenuProps = {
   onOpenChange?: (open: boolean) => void;
 };
 
-/** Used by the mcp and sidebar modules for the "…" overflow menu on a server or session row. */
+/** Used by plugins for app navigation and by chat, mcp and sidebar for action lists. */
 export function ActionMenu({
   label,
   items,
@@ -57,8 +59,14 @@ export function ActionMenu({
   header,
   onOpenChange,
 }: ActionMenuProps) {
+  // Keep the popup mounted only between opening and dismissal.
   const [isOpen, setIsOpen] = React.useState(false);
-  const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number } | null>(null);
+  // A portaled popup uses the trigger's viewport coordinates and available space.
+  const [portalPosition, setPortalPosition] = React.useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -83,7 +91,7 @@ export function ActionMenu({
       return;
     }
 
-    const closeOnOutsideClick = (event: MouseEvent) => {
+    const closeOnOutsideClick = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
         rootRef.current
@@ -101,10 +109,10 @@ export function ActionMenu({
       }
     };
 
-    document.addEventListener('mousedown', closeOnOutsideClick);
+    document.addEventListener('pointerdown', closeOnOutsideClick);
     document.addEventListener('keydown', closeOnEscape);
     return () => {
-      document.removeEventListener('mousedown', closeOnOutsideClick);
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [isOpen, setMenuOpen]);
@@ -114,7 +122,11 @@ export function ActionMenu({
       return;
     }
 
-    const closeOnViewportChange = () => setMenuOpen(false);
+    const closeOnViewportChange = (event: Event) => {
+      // Scrolling a long menu changes its contents, not its anchor.
+      if (event.type === 'scroll' && event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenuOpen(false);
+    };
     window.addEventListener('resize', closeOnViewportChange);
     window.addEventListener('scroll', closeOnViewportChange, true);
     return () => {
@@ -167,12 +179,14 @@ export function ActionMenu({
       const rect = triggerRef.current.getBoundingClientRect();
       const menuWidth = 260;
       const estimatedHeight = (header ? 52 : 0)
-        + items.reduce((height, item) => height + (item.description ? 58 : 40) + (item.showDividerBefore ? 9 : 0), 12);
+        + items.reduce((height, item) => height + (item.description ? 58 : 44) + (item.showDividerBefore ? 9 : 0), 12);
+      const below = window.innerHeight - rect.bottom - 14;
+      const above = rect.top - 14;
+      const placeBelow = estimatedHeight <= below || below >= above;
       setPortalPosition({
-        top: rect.bottom + 6 + estimatedHeight <= window.innerHeight - 8
-          ? rect.bottom + 6
-          : Math.max(8, rect.top - estimatedHeight - 6),
+        top: placeBelow ? rect.bottom + 6 : Math.max(8, rect.top - estimatedHeight - 6),
         left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+        maxHeight: Math.max(0, placeBelow ? below : above),
       });
     }
     setMenuOpen(true);
@@ -183,10 +197,24 @@ export function ActionMenu({
       ref={menuRef}
       id={menuId}
       role="menu"
+      aria-label={ariaLabel || label}
       tabIndex={-1}
       data-escape-layer
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+        const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])')];
+        if (!options.length) return;
+        const current = options.findIndex((option) => option === document.activeElement);
+        let next: number;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = options.length - 1;
+        else if (event.key === 'ArrowDown') next = (current + 1) % options.length;
+        else next = (Math.max(0, current) + options.length - 1) % options.length;
+        event.preventDefault();
+        options[next]?.focus();
+      }}
       className={cn(
-        portal ? 'fixed z-[70]' : 'absolute top-full z-50 mt-2',
+        portal ? 'fixed z-[70] overflow-y-auto overscroll-contain' : 'absolute top-full z-50 mt-2',
         'min-w-[220px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg',
         'animate-in fade-in-0 zoom-in-95',
         !portal && (align === 'right' ? 'right-0' : 'left-0'),
@@ -203,11 +231,13 @@ export function ActionMenu({
             <button
               type="button"
               role="menuitem"
+              aria-current={item.current ? 'page' : undefined}
               disabled={item.disabled || item.loading}
               onClick={() => runItem(item)}
               className={cn(
                 'flex w-full items-start gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors',
                 'focus:outline-none focus-visible:bg-accent',
+                item.current && 'bg-accent/70',
                 item.disabled || item.loading
                   ? 'cursor-not-allowed opacity-50'
                   : item.isDanger
@@ -218,7 +248,7 @@ export function ActionMenu({
               {item.loading ? (
                 <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin" />
               ) : (
-                Icon && <Icon className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                item.iconContent ?? (Icon && <Icon className="mt-0.5 h-4 w-4 flex-shrink-0" />)
               )}
               <span className="min-w-0 flex-1">
                 <span className="block font-medium leading-5">{item.label}</span>
@@ -228,6 +258,7 @@ export function ActionMenu({
                   </span>
                 )}
               </span>
+              {item.current && <Check aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
             </button>
           </React.Fragment>
         );
@@ -245,9 +276,16 @@ export function ActionMenu({
         className={triggerClassName}
         disabled={disabled}
         aria-label={ariaLabel || label}
+        title={iconOnly ? ariaLabel || label : undefined}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
+        onKeyDown={(event) => {
+          if (isOpen || event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          focusMenuOnOpenRef.current = true;
+          toggleMenu();
+        }}
         onClick={(event) => {
           focusMenuOnOpenRef.current = event.detail === 0;
           toggleMenu();

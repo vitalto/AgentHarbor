@@ -1,10 +1,10 @@
 {
   "name": "local-pi",
   "displayName": "Pi",
-  "description": "View LocalAgentLab Basalt status and download the selected Pi transcript.",
+  "description": "View LocalAgentLab Basalt status and configure Pi launch defaults.",
   "version": "0.1.0",
   "type": "module",
-  "slot": "both",
+  "slot": "app",
   "icon": "icon.svg",
   "entry": "index.js"
 }

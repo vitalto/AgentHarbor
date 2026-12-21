@@ -44,7 +44,6 @@ const layout = `
     .pi-button[data-save]:hover:not(:disabled) { filter: brightness(.9); }
     .pi-workbench :focus-visible { outline: 2px solid var(--pi-accent); outline-offset: 3px; }
     .pi-button:disabled { opacity: .55; cursor: default; }
-    .pi-history { margin-top: 1.35rem; padding-top: 1rem; border-top: 1px solid var(--pi-line); }
     .pi-workbench [hidden] { display: none; }
     @media (max-width: 720px) { .pi-grid { grid-template-columns: minmax(0, 1fr); } }
   </style>
@@ -86,12 +85,6 @@ const layout = `
         </div>
       </form>
     </div>
-    <div class="pi-history" data-history-area hidden>
-      <div class="pi-actions">
-        <button type="button" class="pi-button" data-history>Download Pi transcript</button>
-        <p class="pi-note" role="status" data-history-status></p>
-      </div>
-    </div>
   </section>`;
 
 function showData(list, rows) {
@@ -128,8 +121,6 @@ export function mount(container, host) {
   const save = get('[data-save]');
   const saved = get('[data-saved]');
   const guidance = get('[data-guidance]');
-  const history = get('[data-history]');
-  const historyStatus = get('[data-history-status]');
   let catalog;
   let runtime;
   let disposed = false;
@@ -221,8 +212,6 @@ export function mount(container, host) {
 
   function applyContext() {
     workbench.dataset.theme = host.context.theme;
-    get('[data-history-area]').hidden = host.context.session?.provider !== 'pi';
-    historyStatus.textContent = '';
   }
 
   profile.addEventListener('change', () => {
@@ -250,16 +239,6 @@ export function mount(container, host) {
     }
   });
   refresh.addEventListener('click', () => void load(true));
-  history.addEventListener('click', async () => {
-    history.disabled = true;
-    try {
-      await host.downloadPiTranscript();
-    } catch (error) {
-      if (!disposed) historyStatus.textContent = error.message;
-    } finally {
-      if (!disposed) history.disabled = false;
-    }
-  });
   const unsubscribe = host.onContextChange(applyContext);
   const timer = setInterval(() => { if (!document.hidden) void load(false); }, 12000);
   mounts.set(container, () => { disposed = true; clearInterval(timer); unsubscribe(); });

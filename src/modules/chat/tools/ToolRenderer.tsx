@@ -58,6 +58,7 @@ function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus 
   // still streaming in rather than only once it finishes.
   if (reportedStatus === 'in_progress') return 'running';
   if (reportedStatus === 'failed') return 'error';
+  if (reportedStatus === 'aborted' && !toolResult) return 'aborted';
   if (!toolResult) return 'running';
   if (toolResult.isError) {
     const content = String(toolResult.content || '').toLowerCase().trim();

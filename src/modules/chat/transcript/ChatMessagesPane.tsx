@@ -182,6 +182,7 @@ function ChatMessagesPane({
           <div className="pointer-events-auto">
             <ChatExportMenu
               messages={chatMessages}
+              sessionId={selectedSession?.id}
               sessionTitle={selectedSession?.summary || selectedSession?.title}
               provider={provider}
               selectedProject={selectedProject}

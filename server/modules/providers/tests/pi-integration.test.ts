@@ -60,6 +60,9 @@ test('Pi indexes the native id once and serves chronology across compaction and 
     ] } },
     { type: 'message', id: 'm3', parentId: 'm2', message: { role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: 'tool output' }] } },
     { type: 'compaction', id: 'm4', parentId: 'm3', summary: 'working context only', firstKeptEntryId: 'm3' },
+    { type: 'message', id: 'aborted', parentId: 'm4', message: { role: 'assistant', stopReason: 'aborted', content: [
+      { type: 'toolCall', id: 'write1', name: 'write', arguments: { path: 'example.txt' } },
+    ] } },
     { type: 'message', id: 'm5', parentId: 'm1', message: { role: 'assistant', content: 'branch reply' } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n';
   const owned = piSessionFile(appId);
@@ -79,12 +82,15 @@ test('Pi indexes the native id once and serves chronology across compaction and 
   await initializeDatabase();
   await piSynchronizer.synchronize();
   const history = await sessionsService.fetchHistory(appId, { limit: null });
-  assert.equal(history.total, 5);
+  assert.equal(history.total, 6);
   assert.equal(history.messages[0]?.content, 'first prompt');
   assert.equal(history.messages[1]?.toolId, 'read1');
+  assert.equal(history.messages[1]?.status, undefined);
   assert.equal(history.messages[2]?.toolResult?.content, 'tool output');
   assert.equal(history.messages[3]?.isCompactSummary, true);
-  assert.equal(history.messages[4]?.content, 'branch reply');
+  assert.equal(history.messages[4]?.toolId, 'write1');
+  assert.equal(history.messages[4]?.status, 'aborted');
+  assert.equal(history.messages[5]?.content, 'branch reply');
   assert.deepEqual((await sessionsService.fetchHistory(appId, { limit: 1 })).messages.map(row => row.content), ['branch reply']);
   assert.equal(await readFile(external, 'utf8'), transcript);
   const externalId = 'c0d95f3a-350d-4817-a222-6abd3ef5e921';
@@ -93,7 +99,7 @@ test('Pi indexes the native id once and serves chronology across compaction and 
   await piSynchronizer.synchronizeFile(external);
   await rm(external);
   assert.equal(await readFile(sessionsService.getPiTranscript(externalId), 'utf8'), imported);
-  assert.equal((await sessionsService.fetchHistory(externalId, { limit: null })).total, 5);
+  assert.equal((await sessionsService.fetchHistory(externalId, { limit: null })).total, 6);
   assert.equal(await readFile(sessionsService.getPiTranscript(appId), 'utf8'), transcript);
   await assert.rejects(sessionsService.deleteOrArchiveSessionById(appId, { force: true, deletedFromDisk: true }),
     /Pi session archives are retained/);

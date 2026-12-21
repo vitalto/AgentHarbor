@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Braces, Download, FileCode2, FileText, Loader2 } from 'lucide-react';
+import { Archive, Braces, Download, FileCode2, FileText, Loader2 } from 'lucide-react';
 
 import { ActionMenu } from '@/shared/ui';
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
 import {
   downloadTranscriptExport,
+  downloadPiSessionArchive,
   type TranscriptExportFormat,
 } from '@/modules/chat/utils/chatExport';
 
@@ -13,6 +14,7 @@ type ChatExportMenuProps = {
   messages: ChatMessage[];
   sessionTitle?: string;
   provider: LLMProvider | string;
+  sessionId?: string;
   selectedProject?: Project | null;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
   /**
@@ -39,6 +41,7 @@ export default function ChatExportMenu({
   messages,
   sessionTitle,
   provider,
+  sessionId,
   selectedProject,
   createDiff,
   onLoadFullTranscript,
@@ -46,15 +49,20 @@ export default function ChatExportMenu({
   const { t } = useTranslation('chat');
   // Building a large transcript takes long enough to notice, and the download
   // only appears at the end — without this the button looks unresponsive.
-  const [busyFormat, setBusyFormat] = useState<TranscriptExportFormat | null>(null);
+  const [busyFormat, setBusyFormat] = useState<TranscriptExportFormat | 'piArchive' | null>(null);
 
   if (messages.length === 0) {
     return null;
   }
 
-  const runExport = async (format: TranscriptExportFormat) => {
+  const runExport = async (format: TranscriptExportFormat | 'piArchive') => {
     setBusyFormat(format);
     try {
+      if (format === 'piArchive') {
+        if (sessionId) await downloadPiSessionArchive(sessionId);
+        return;
+      }
+
       const fullMessages = (await onLoadFullTranscript?.()) ?? messages;
       await downloadTranscriptExport(format, {
         messages: fullMessages.length > 0 ? fullMessages : messages,
@@ -83,14 +91,24 @@ export default function ChatExportMenu({
           <p className="text-xs font-medium text-foreground">{t('export.heading')}</p>
         </div>
       )}
-      items={FORMATS.map((format) => ({
-        key: format.id,
-        label: t(format.labelKey),
-        description: t(format.descriptionKey),
-        icon: format.icon,
-        loading: busyFormat === format.id,
-        onSelect: () => { void runExport(format.id); },
-      }))}
+      items={[
+        ...FORMATS.map((format) => ({
+          key: format.id,
+          label: t(format.labelKey),
+          description: t(format.descriptionKey),
+          icon: format.icon,
+          loading: busyFormat === format.id,
+          onSelect: () => { void runExport(format.id); },
+        })),
+        ...(provider === 'pi' && sessionId ? [{
+          key: 'piArchive',
+          label: t('export.piArchive.label', 'Pi archive (.jsonl)'),
+          description: t('export.piArchive.description', 'Native transcript, including branches and tool results'),
+          icon: Archive,
+          loading: busyFormat === 'piArchive',
+          onSelect: () => { void runExport('piArchive'); },
+        }] : []),
+      ]}
     />
   );
 }
