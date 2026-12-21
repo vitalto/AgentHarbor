@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -9,7 +9,7 @@ import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchroni
 import { piLaunchArguments, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
 import { quoteForShell, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
 import type { AgentPane } from '@/modules/tmux/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 const switching = new Set<string>();
 const starting = new Map<string, Promise<AgentPane>>();
@@ -52,6 +52,30 @@ async function startWindow(id: string) {
   return pane;
 }
 
+// Older live terminals can still report their latest thinking selection in the native transcript.
+async function readRecordedThinking(file: string): Promise<string | null> {
+  const descriptor = await open(file, 'r');
+  try {
+    const { size } = await descriptor.stat();
+    const buffer = Buffer.alloc(Math.min(size, 256 * 1024));
+    const { bytesRead } = await descriptor.read(buffer, 0, buffer.length, size - buffer.length);
+    for (const line of buffer.toString('utf8', 0, bytesRead).split('\n').reverse()) {
+      if (!line) continue;
+      try {
+        const row = readObjectRecord(JSON.parse(line));
+        const level = row?.type === 'thinking_level_change' ? row.thinkingLevel
+          : row?.type === 'message' && row.message?.role === 'assistant' ? row.message.thinkingLevel : null;
+        if (typeof level === 'string') return level;
+      } catch {
+        // The tail can start or end in a partial JSONL record.
+      }
+    }
+    return null;
+  } finally {
+    await descriptor.close();
+  }
+}
+
 /** Provider sessions and the Shell websocket share this persistent terminal. */
 export const piTerminal = {
   ensure(id: string): Promise<AgentPane> {
@@ -61,6 +85,24 @@ export const piTerminal = {
       starting.set(id, pending);
     }
     return pending;
+  },
+
+  async liveEffort(id: string): Promise<string | null | undefined> {
+    const pane = await findWindow(id);
+    if (!pane) return undefined;
+    const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
+    if (!slot) return null;
+    const pathForSlot = piSessionFile(slot);
+    try {
+      const status = readObjectRecord(JSON.parse(await readFile(pathForSlot + '.live.json', 'utf8')));
+      if (typeof status?.thinkingLevel === 'string') return status.thinkingLevel;
+      if (typeof status?.file !== 'string') return null;
+      const transcript = toLocalPath(status.file, { windowsClaude: process.platform !== 'win32' });
+      if (path.dirname(transcript) !== path.dirname(pathForSlot) || !transcript.endsWith('.jsonl')) return null;
+      return await readRecordedThinking(transcript);
+    } catch {
+      return null;
+    }
   },
 
   async newConversation(id: string): Promise<string> {

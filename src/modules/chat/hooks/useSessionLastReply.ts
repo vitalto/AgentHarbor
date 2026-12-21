@@ -5,8 +5,8 @@ import type { LLMProvider, SessionLastReply } from '@/shared/types';
 
 const NO_REPLY: SessionLastReply = { model: null, effort: null };
 
-/** Supplies ChatInterface's model button and picker with one background lookup per completed turn. */
-export function useSessionLastReply(provider: LLMProvider, sessionId: string | null, isProcessing: boolean) {
+/** Supplies ChatInterface with reply metadata and Pi's current native effort. */
+export function useSessionLastReply(provider: LLMProvider, sessionId: string | null, isProcessing: boolean, isActive = true) {
   // Keep the lookup tied to its source so a session or provider switch cannot show stale metadata.
   const [loadedReply, setLoadedReply] = useState<{
     provider: LLMProvider;
@@ -15,10 +15,11 @@ export function useSessionLastReply(provider: LLMProvider, sessionId: string | n
   } | null>(null);
 
   useEffect(() => {
-    if (!sessionId || isProcessing) return;
+    if (!sessionId || isProcessing || (provider === 'pi' && !isActive)) return;
 
     let cancelled = false;
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
       let reply = NO_REPLY;
       try {
         const response = await api.providers.sessionLastReply(provider, sessionId);
@@ -27,10 +28,20 @@ export function useSessionLastReply(provider: LLMProvider, sessionId: string | n
       } catch {
         // The current selection is still available while reply metadata is unavailable.
       }
-      if (!cancelled) setLoadedReply({ provider, sessionId, reply });
-    })();
-    return () => { cancelled = true; };
-  }, [provider, sessionId, isProcessing]);
+      if (cancelled) return;
+      setLoadedReply({ provider, sessionId, reply });
+      if (provider === 'pi') timer = setTimeout(refresh, 5000);
+    };
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') {
+        timer = setTimeout(refresh, 5000);
+        return;
+      }
+      void load();
+    };
+    void load();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [provider, sessionId, isProcessing, isActive]);
 
   return loadedReply?.sessionId === sessionId && loadedReply.provider === provider
     ? loadedReply.reply

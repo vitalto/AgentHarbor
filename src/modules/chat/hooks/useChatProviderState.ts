@@ -10,7 +10,7 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelOption,
   ProviderModelsDefinition } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE, LLM_PROVIDERS } from '@/shared/constants';
-import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { PROVIDER_DEFAULTS_CHANGED, readProviderDefaults, readSelectedProvider, writeProviderDefaults, writeSelectedProvider } from '@/shared/selectedProvider';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -24,9 +24,6 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
 const toProviderEffortOptions = (
   values: readonly string[],
 ): NonNullable<ProviderModelOption['effort']>['values'] => values.map((value) => ({ value }));
-
-/** localStorage key holding the user's default model for one provider. */
-const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
 
 /**
  * Fallback permission-mode matrix used only until the backend capability
@@ -138,14 +135,13 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
   // that validates them arrives asynchronously per provider.
   const [providerModels, setProviderModels] = useState<Record<LLMProvider, string>>(() => {
     return LLM_PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
-      acc[targetProvider] = localStorage.getItem(providerModelStorageKey(targetProvider))
-        || 'default';
+      acc[targetProvider] = readProviderDefaults(targetProvider).model;
       return acc;
     }, {} as Record<LLMProvider, string>);
   });
   const [providerEfforts, setProviderEfforts] = useState<Partial<Record<LLMProvider, string>>>(() => {
     return LLM_PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
-      acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || DEFAULT_EFFORT_VALUE;
+      acc[targetProvider] = readProviderDefaults(targetProvider).effort;
       return acc;
     }, {});
   });
@@ -180,7 +176,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
         ? previous
         : { ...previous, [targetProvider]: model }
     ));
-    localStorage.setItem(providerModelStorageKey(targetProvider), model);
+    writeProviderDefaults(targetProvider, { model });
   }, []);
 
   const setStoredProviderEffort = useCallback((targetProvider: LLMProvider, effort: string) => {
@@ -189,7 +185,19 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
         ? previous
         : { ...previous, [targetProvider]: effort }
     ));
-    localStorage.setItem(`${targetProvider}-effort`, effort);
+    writeProviderDefaults(targetProvider, { effort });
+  }, []);
+
+  useEffect(() => {
+    const syncDefaults = (event: Event) => {
+      const targetProvider = (event as CustomEvent<LLMProvider>).detail;
+      if (!LLM_PROVIDERS.includes(targetProvider)) return;
+      const { model, effort } = readProviderDefaults(targetProvider);
+      setProviderModels(previous => previous[targetProvider] === model ? previous : { ...previous, [targetProvider]: model });
+      setProviderEfforts(previous => previous[targetProvider] === effort ? previous : { ...previous, [targetProvider]: effort });
+    };
+    window.addEventListener(PROVIDER_DEFAULTS_CHANGED, syncDefaults);
+    return () => window.removeEventListener(PROVIDER_DEFAULTS_CHANGED, syncDefaults);
   }, []);
 
   useEffect(() => {
@@ -361,7 +369,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
         continue;
       }
 
-      const storageKey = providerModelStorageKey(targetProvider);
+      const storageKey = targetProvider + '-model';
       const currentModel = providerModels[targetProvider];
       const nextModel = pickStoredOrCurrent(storageKey, currentModel, catalog);
 

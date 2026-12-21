@@ -1,4 +1,4 @@
-import { LLM_PROVIDERS } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE, LLM_PROVIDERS } from '@/shared/constants';
 import type { LLMProvider } from '@/shared/types';
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 
@@ -26,4 +26,22 @@ export function readSelectedProvider(): LLMProvider {
 
 export function writeSelectedProvider(provider: LLMProvider): void {
   writeUserPreference('selectedProvider', provider);
+}
+
+/** Changes to the same browser defaults used by the model picker and plugin host. */
+export const PROVIDER_DEFAULTS_CHANGED = 'provider-defaults-changed';
+
+type ProviderDefaults = { model: string; effort: string };
+
+export function readProviderDefaults(provider: LLMProvider): ProviderDefaults {
+  return {
+    model: localStorage.getItem(provider + '-model') || 'default',
+    effort: localStorage.getItem(provider + '-effort') || DEFAULT_EFFORT_VALUE,
+  };
+}
+
+export function writeProviderDefaults(provider: LLMProvider, defaults: Partial<ProviderDefaults>): void {
+  if (defaults.model !== undefined) localStorage.setItem(provider + '-model', defaults.model);
+  if (defaults.effort !== undefined) localStorage.setItem(provider + '-effort', defaults.effort);
+  window.dispatchEvent(new CustomEvent(PROVIDER_DEFAULTS_CHANGED, { detail: provider }));
 }

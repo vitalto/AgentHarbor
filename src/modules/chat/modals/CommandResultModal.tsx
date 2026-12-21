@@ -274,7 +274,9 @@ function ModelsContent({
   const currentOption = availableOptions.find((option) => option.value === currentModel);
   const effortLevels = currentOption?.effort?.values.map((level) => level.value) ?? [];
   const [changingEffort, setChangingEffort] = useState<string | null>(null);
-  const { model: lastReplyModel, effort: lastReplyEffort } = lastReply;
+  const { model: lastReplyModel, effort: lastReplyEffort, liveEffort } = lastReply;
+  const piDefault = liveEffort === undefined ? currentOption?.effort?.default : liveEffort;
+  const defaultLabel = currentProvider === 'pi' && piDefault ? `Default (${piDefault})` : 'Default';
 
   const handleSelectEffort = async (effort: string) => {
     setChangingEffort(effort);
@@ -384,14 +386,15 @@ function ModelsContent({
                   }`}
                 >
                   {changingEffort === level && <Loader2 className="h-3 w-3 animate-spin" />}
-                  {level === DEFAULT_EFFORT_VALUE ? 'Default' : level}
+                  {level === DEFAULT_EFFORT_VALUE ? defaultLabel : level}
                 </button>
               );
             })}
           </div>
           <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
-            Default keeps {providerLabel}'s own setting
-            {lastReplyEffort ? ` (the last reply ran at ${lastReplyEffort})` : ''}.
+            {currentProvider === 'pi'
+              ? 'Default keeps the level selected in Pi. In Shell, /thinking shows or changes that level.'
+              : `Default keeps ${providerLabel}'s own setting${lastReplyEffort ? ` (the last reply ran at ${lastReplyEffort})` : ''}.`}
           </p>
         </div>
       )}

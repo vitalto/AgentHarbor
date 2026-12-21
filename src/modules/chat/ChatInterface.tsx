@@ -317,7 +317,7 @@ function ChatInterface({
   });
 
   const modelSessionId = currentSessionId || selectedSession?.id || null;
-  const lastReply = useSessionLastReply(provider, modelSessionId, isProcessing);
+  const lastReply = useSessionLastReply(provider, modelSessionId, isProcessing, isActive);
 
   // On reconnect, sync the persisted tail and re-subscribe for native
   // activity and live events that arrived while this socket was offline.
@@ -647,6 +647,7 @@ function ChatInterface({
               followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
               selectedModelLabel={providerModelCatalog[provider]?.OPTIONS.find((option) => option.value === currentProviderModel)?.label ?? currentProviderModel}
               selectedEffort={currentProviderEffort}
+              catalogEffort={providerModelCatalog[provider]?.OPTIONS.find(option => option.value === currentProviderModel)?.effort?.default}
               onClick={showModelsModal}
             />
           )}

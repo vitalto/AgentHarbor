@@ -18,7 +18,7 @@ export default function sessionObserver(pi) {
     const header = ctx.sessionManager.getHeader();
     if (!file || !header || path.dirname(file) !== path.dirname(status)) return writes;
     const temp = status + '.' + process.pid + '.tmp';
-    const snapshot = JSON.stringify({ file, id: header.id, busy: busy || Boolean(pending), timestamp: header.timestamp, chat: true, effortSelection: true, request });
+    const snapshot = JSON.stringify({ file, id: header.id, busy: busy || Boolean(pending), timestamp: header.timestamp, chat: true, effortSelection: true, thinkingLevel: pi.getThinkingLevel(), request });
     const write = writes.then(async () => {
       await writeFile(temp, snapshot);
       await rename(temp, status);
@@ -88,6 +88,7 @@ export default function sessionObserver(pi) {
     if (request?.phase === 'running') request = { ...request, phase: 'settled', aborted: event.aborted };
     await publish(ctx);
   });
+  pi.on('thinking_level_select', async (_event, ctx) => { await publish(ctx); });
   pi.on('session_shutdown', async (_event, ctx) => {
     clearTimeout(timer);
     timer = undefined;

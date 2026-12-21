@@ -162,3 +162,24 @@ test('OpenCode shows its newly selected project default even when the previous r
   await waitFor(() => assert.match(button.title, /Last reply:/));
   assert.equal(button.textContent, 'Harbor First');
 });
+
+test('Pi always shows effort and explains Default with the current native level', () => {
+  const button = (liveEffort?: string | null) => (
+    <ComposerModelButton
+      provider="pi"
+      lastReply={{ model: null, effort: null, liveEffort }}
+      followsClaudeModel={false}
+      selectedModelLabel="Agent"
+      selectedEffort="default"
+      catalogEffort="high"
+      onClick={() => undefined}
+    />
+  );
+  const view = render(button());
+  const trigger = screen.getByRole('button', { name: 'Change model and reasoning effort' });
+  assert.match(trigger.textContent ?? '', /Effort high \(Default\)/);
+  view.rerender(button('low'));
+  assert.match(trigger.textContent ?? '', /Effort low \(Default\)/);
+  view.rerender(button(null));
+  assert.match(trigger.textContent ?? '', /Effort Default/);
+});

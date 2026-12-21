@@ -16,7 +16,7 @@ test('Pi catalog follows launcher profiles and defaults to Agent when available'
   assert.deepEqual(piCatalog({ ...inventory, contextMode: true }).OPTIONS.map(option => option.value),
     ['Fast', 'Fast+context', 'NewProfile', 'NewProfile+context']);
   assert.equal(piCatalog(inventory).DEFAULT, '');
-  const agent = { ...inventory.profiles[0], id: 'Agent', model: 'qwen4-35b-a3b', context: 262144, slots: 2 };
+  const agent = { ...inventory.profiles[0], id: 'Agent', model: 'qwen4-35b-a3b', context: 262144, slots: 2, defaultThinking: 'high' };
   const muse = { ...inventory.profiles[0], id: 'MuseBasaltLan', model: 'muse-glimmer-1.5-basalt-lan', lan: true };
   const catalog = piCatalog({ ...inventory, profiles: [agent, muse, ...inventory.profiles], contextMode: true });
   assert.equal(catalog.DEFAULT, 'Agent');
@@ -24,6 +24,9 @@ test('Pi catalog follows launcher profiles and defaults to Agent when available'
   assert.match(catalog.OPTIONS[1].description ?? '', /Context Mode helps manage large tool output/);
   assert.deepEqual(catalog.OPTIONS[0].effort?.values.map(level => level.value), ['low', 'high']);
   assert.deepEqual(catalog.OPTIONS[1].effort, catalog.OPTIONS[0].effort);
+  assert.equal(catalog.OPTIONS[0].effort?.default, 'high');
+  assert.equal(catalog.OPTIONS[0].localProfile?.contextMode, false);
+  assert.equal(catalog.OPTIONS[1].localProfile?.contextMode, true);
   assert.deepEqual(catalog.OPTIONS[2].effort?.values.map(level => level.value), ['low', 'medium', 'high']);
   assert.throws(() => piSessionFile('../another-session'), /Invalid Pi session id/);
 });

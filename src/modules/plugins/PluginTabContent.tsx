@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/shared/context/ThemeContext';
 import { api } from '@/shared/api';
+import { readProviderDefaults, writeProviderDefaults } from '@/shared/selectedProvider';
 import { usePlugins } from '@/modules/plugins/context/PluginsContext';
 import type { LLMProvider, Project, ProjectSession } from '@/shared/types';
 
@@ -109,6 +110,15 @@ export default function PluginTabContent({
             contextCallbacks.add(cb);
             return () => contextCallbacks.delete(cb);
           },
+
+          async providerModels(provider: LLMProvider) {
+            const response = await api.providers.models(provider);
+            if (!response.ok) throw new Error('Cannot load the model catalog.');
+            return (await response.json()).data.models;
+          },
+
+          readProviderDefaults,
+          writeProviderDefaults,
 
           async providerStatus(provider: LLMProvider) {
             const response = await api.providers.authStatus(provider);

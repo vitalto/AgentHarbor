@@ -79,6 +79,8 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable AgentHarbor defaults. */
   isCustom?: boolean;
+  /** The LocalAgentLab launch plan for a Pi option, including its Context Mode variant. */
+  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean };
   effort?: {
     default?: string;
     values: {

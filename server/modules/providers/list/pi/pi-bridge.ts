@@ -72,7 +72,7 @@ async function bridgeArguments(): Promise<string[]> {
 }
 
 type Inventory = {
-  profiles: Array<{ id: string; model: string; context: number; slots: number; lan: boolean; available: boolean }>;
+  profiles: Array<{ id: string; model: string; context: number; slots: number; lan: boolean; available: boolean; defaultThinking?: string }>;
   installed: boolean; contextMode: boolean; busy: boolean;
   shared?: { profile: string; phase: string; users: string[] };
 };
@@ -118,13 +118,19 @@ export function piCatalog(inventory: Inventory): ProviderModelsDefinition {
       const resources = `${profile.context.toLocaleString('en-US')} tokens · ${profile.slots} Basalt ${profile.slots === 1 ? 'slot' : 'slots'}`;
       const description = [profileUsage[profile.id], resources].filter(Boolean).join(' ');
       // Basalt's Qwen4 encoder treats medium and high as the same level.
-      const effort = { values: effortLevels
-        .filter(value => value !== 'medium' || !profile.model.toLowerCase().startsWith('qwen4'))
-        .map(value => ({ value })) };
+      const effort = {
+        ...(profile.defaultThinking && { default: profile.defaultThinking }),
+        values: effortLevels
+          .filter(value => value !== 'medium' || !profile.model.toLowerCase().startsWith('qwen4'))
+          .map(value => ({ value })),
+      };
+      const { model, context, slots, lan } = profile;
+      const localProfile = { model, context, slots, lan, contextMode: false };
       return [
-        { value: profile.id, label, description, effort },
+        { value: profile.id, label, description, effort, localProfile },
         ...(inventory.contextMode ? [{ value: profile.id + CONTEXT_MODE, label: label + ' · Context Mode',
-          description: description + '. Context Mode helps manage large tool output.', effort }] : []),
+          description: description + '. Context Mode helps manage large tool output.', effort,
+          localProfile: { ...localProfile, contextMode: true } }] : []),
       ];
     }) : [],
   };

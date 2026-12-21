@@ -1,5 +1,6 @@
 import { providerModelsDb, sessionsDb } from '@/modules/database/index.js';
 import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
+import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -494,13 +495,19 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const readLastReply = async (
     provider: LLMProvider,
     sessionId: string | null | undefined,
-  ): Promise<{ model: string | null; effort: string | null }> => {
+  ): Promise<{ model: string | null; effort: string | null; liveEffort?: string | null }> => {
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
     if (!normalizedSessionId) {
       return { model: null, effort: null };
     }
     if (provider === 'opencode' && readRecordedSessionSelection(provider, normalizedSessionId)) {
       return openCodeTerminal.lastReply(normalizedSessionId);
+    }
+    if (provider === 'pi') {
+      const liveEffort = readRecordedSessionSelection(provider, normalizedSessionId)
+        ? await piTerminal.liveEffort(normalizedSessionId).catch(() => null)
+        : undefined;
+      return { model: null, effort: null, liveEffort };
     }
     const [providerCatalog, providerModel] = await Promise.all([
       getSessionCatalog(provider, normalizedSessionId),

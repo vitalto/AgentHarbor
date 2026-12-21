@@ -1,6 +1,6 @@
 # Local Pi plugin
 
-Open Pi from the app sidebar to see Windows Basalt status and active configuration. The Pi tab in a project also lets you download the selected session's original transcript. Use the standard Chat and Shell tabs to work with Pi.
+Open Pi from the app sidebar to see Windows Basalt status, its active configuration and the Pi terminals using it. Save a profile, Context Mode and reasoning effort there to preselect them in the Chat model picker for new Pi sessions. The Pi tab in a project also lets you download the selected session's original transcript. Use the standard Chat and Shell tabs to work with Pi.
 
 Install into the WSL account running AgentHarbor.
 

@@ -14,6 +14,8 @@ export type ProviderModelOption = {
   description?: string;
   recordId?: number;
   isCustom?: boolean;
+  /** The LocalAgentLab launch plan for a Pi option, including its Context Mode variant. */
+  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean };
   effort?: {
     default?: string;
     values: {
@@ -723,6 +725,8 @@ type MessageKind =
 export type SessionLastReply = {
   model: string | null;
   effort: string | null;
+  /** Current native Pi level. Null means the terminal is live but the level is unknown. */
+  liveEffort?: string | null;
 };
 
 /** Result payload of the chat `/cost` slash command, carrying the session's token usage totals and input/output breakdown for the command modal's usage view. */
