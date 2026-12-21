@@ -123,7 +123,7 @@ export default function WorkspaceTitle({
           </div>
         )}
       </div>
-      {liveAgent?.location === 'tmux' && <ClearConversationButton agent={liveAgent} />}
+      {liveAgent?.location === 'tmux' && liveAgent.provider !== 'pi' && <ClearConversationButton agent={liveAgent} />}
       {liveAgent && <CloseAgentButton agent={liveAgent} icon="power" />}
     </div>
   );
