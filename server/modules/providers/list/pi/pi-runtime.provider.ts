@@ -3,8 +3,9 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { piContextWindow, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
 import { piTerminal, readPiTerminalFailure } from '@/modules/providers/list/pi/pi-terminal.js';
+import { piUsageSnapshot, readPiUsage } from '@/modules/providers/list/pi/pi-usage.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { createTranscriptTail, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
 import type { AgentPane } from '@/modules/tmux/index.js';
@@ -63,7 +64,8 @@ export const piRuntime: IProviderRuntime = {
     try {
       if (options.attachments?.length) throw new Error('Pi Chat does not support attachments.');
       const selectedEffort = typeof options.effort === 'string' ? options.effort.trim() : undefined;
-      const sessionEffort = selectedEffort || sessionsDb.getSessionById(sessionId)?.effort;
+      const session = sessionsDb.getSessionById(sessionId);
+      const sessionEffort = selectedEffort || session?.effort;
       const effort = sessionEffort === 'default' ? undefined : sessionEffort || undefined;
       if (effort && !providerCapabilitiesService.getProviderCapabilities('pi').effortLevels.includes(effort)) {
         throw new Error('Choose an available Pi reasoning effort.');
@@ -100,6 +102,7 @@ export const piRuntime: IProviderRuntime = {
       const id = randomUUID();
       const request = { id, sessionId: nativeId };
       const tail = createTranscriptTail(toLocalPath(current.file, { windowsClaude: process.platform !== 'win32' }));
+      const contextWindow = piContextWindow(session?.model);
       await tail.poll();
       const acceptanceDeadline = Date.now() + 20_000;
       await writeRequest(inbox, { ...request, prompt: command, effort, expiresAt: acceptanceDeadline });
@@ -127,6 +130,11 @@ export const piRuntime: IProviderRuntime = {
           if (batch.reset) throw new Error('The Pi transcript changed during this turn. Reopen the conversation.');
           for (const raw of batch.rows) {
             const row = readObjectRecord(raw);
+            const usage = readPiUsage(row);
+            if (usage || row?.type === 'compaction' || row?.type === 'context_edit') {
+              emit(createNormalizedMessage({ ...base, kind: 'status', text: 'token_budget',
+                tokenBudget: piUsageSnapshot(usage, await contextWindow) }));
+            }
             if (row?.type !== 'message') continue;
             const message = readObjectRecord(row.message);
             // The common Chat composer has already published the user's message.

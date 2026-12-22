@@ -7,6 +7,9 @@ import { openCodeProfileFor } from '@/modules/providers/list/opencode/opencode-s
 import { createOpenCodeSessionStore } from '@/modules/providers/list/opencode/opencode-session-store.js';
 import { readAntigravityTranscriptUsage, resolveAntigravityTranscriptPath } from '@/modules/providers/list/antigravity/antigravity-session-store.js';
 import { readCodexUsage } from '@/modules/providers/list/codex/codex-usage.js';
+import { piContextWindow, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
+import { latestPiUsage, piUsageSnapshot } from '@/modules/providers/list/pi/pi-usage.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { findAntigravityWindow, readAntigravityTelemetry, readAntigravityTelemetryTokenUsage, toClaudePath } from '@/modules/tmux/index.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -27,6 +30,7 @@ type ProviderTokenUsageServiceDependencies = {
   readTextFile: (filePath: string) => Promise<string>;
   readTextFileTail: (filePath: string, maxBytes: number) => Promise<FileTail>;
   getClaudeContextWindow: () => string | undefined;
+  getPiContextWindow: typeof piContextWindow;
   isProviderSessionSuperseded: (providerSessionId: string, provider: string) => boolean;
 };
 
@@ -84,6 +88,7 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
     }
   },
   getClaudeContextWindow: () => process.env.CONTEXT_WINDOW,
+  getPiContextWindow: piContextWindow,
   isProviderSessionSuperseded: (providerSessionId, provider) =>
     sessionsDb.isProviderSessionSuperseded(providerSessionId, provider),
 };
@@ -291,6 +296,22 @@ export function createProviderTokenUsageService(
         return { used: input + output + reasoning + cacheRead + cacheWrite, inputTokens: input, outputTokens: output,
           reasoningTokens: reasoning, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite, breakdown: { input, output } };
       }
+
+      if (session.provider === 'pi') {
+        const source = session.jsonl_path ?? piSessionFile(sessionId);
+        const file = resolvePiTranscript(sessionId, source);
+        const total = await dependencies.getPiContextWindow(session.model);
+        if (dependencies.fileExists(file)) {
+          const tail = await dependencies.readTextFileTail(file, TOKEN_USAGE_TAIL_BYTES);
+          let usage = latestPiUsage(parseUsageEntries(tail.content));
+          if (usage === undefined && !tail.isComplete) {
+            usage = latestPiUsage(parseUsageEntries(await dependencies.readTextFile(file)));
+          }
+          return piUsageSnapshot(usage, total);
+        }
+        return piUsageSnapshot(undefined, total);
+      }
+
       const providerSessionId = session.provider_session_id || sessionId;
 
       let sessionFilePath = session.jsonl_path;

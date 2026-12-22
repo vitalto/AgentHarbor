@@ -131,6 +131,14 @@ export function inspectPi(refresh = false): Promise<Inventory> {
   return inventoryRequest;
 }
 
+/** Gives Pi history and the usage endpoint the configured limit of the selected launch profile. */
+export async function piContextWindow(model: string | null | undefined): Promise<number | undefined> {
+  if (!model) return undefined;
+  const profile = model.replace(/\+context$/, '');
+  const inventory = cachedInventory?.inventory ?? await inspectPi().catch(() => undefined);
+  return inventory?.profiles.find(option => option.id === profile)?.context;
+}
+
 const profileUsage: Record<string, string> = {
   Agent: 'Default for everyday coding, tool use and independent requests in parallel.',
   Fast: 'Quick questions, small fixes and short files.',

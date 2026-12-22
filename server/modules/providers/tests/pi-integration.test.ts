@@ -115,7 +115,8 @@ test('Pi indexes the native id once and serves chronology across compaction and 
     { type: 'message', id: 'aborted', parentId: 'm4', message: { role: 'assistant', stopReason: 'aborted', content: [
       { type: 'toolCall', id: 'write1', name: 'write', arguments: { path: 'example.txt' } },
     ] } },
-    { type: 'message', id: 'm5', parentId: 'm1', message: { role: 'assistant', content: 'branch reply' } },
+    { type: 'message', id: 'm5', parentId: 'm1', message: { role: 'assistant', content: 'branch reply',
+      usage: { input: 20, cacheRead: 2000, output: 100, totalTokens: 2120 } } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n';
   const owned = piSessionFile(appId);
   const external = path.join(source, 'original.jsonl');
@@ -143,6 +144,7 @@ test('Pi indexes the native id once and serves chronology across compaction and 
   assert.equal(history.messages[4]?.toolId, 'write1');
   assert.equal(history.messages[4]?.status, 'aborted');
   assert.equal(history.messages[5]?.content, 'branch reply');
+  assert.equal((history.tokenUsage as { used?: number })?.used, 2120);
   assert.deepEqual((await sessionsService.fetchHistory(appId, { limit: 1 })).messages.map(row => row.content), ['branch reply']);
   assert.equal(await readFile(external, 'utf8'), transcript);
   const externalId = 'c0d95f3a-350d-4817-a222-6abd3ef5e921';

@@ -2,8 +2,10 @@ import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
-import { piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { piContextWindow, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { latestPiUsage, piUsageSnapshot } from '@/modules/providers/list/pi/pi-usage.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
+import type { AnyRecord } from '@/shared/types.js';
 import { createNormalizedMessage, readObjectRecord, sliceTailPage } from '@/shared/utils.js';
 
 function normalizeMessage(raw: unknown, sessionId: string | null) {
@@ -56,20 +58,24 @@ export const piSessions: IProviderSessions = {
     const offset = options?.offset ?? 0;
     const limit = options?.limit === undefined ? null : options.limit;
     const messages = [];
+    const session = sessionsDb.getSessionById(sessionId);
     let transcript: string;
     try {
-      const source = sessionsDb.getSessionById(sessionId)?.jsonl_path ?? piSessionFile(sessionId);
+      const source = session?.jsonl_path ?? piSessionFile(sessionId);
       transcript = await readFile(resolvePiTranscript(sessionId, source), 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return { messages: [], total: 0, offset, limit, hasMore: false };
     }
     // Keep on-disk chronology, including messages before compaction and on other branches.
+    const rows: AnyRecord[] = [];
     for (const line of transcript.split(/\r?\n/)) {
       let row;
       try { row = readObjectRecord(JSON.parse(line)); } catch { continue; }
-      if (row?.type === 'message') messages.push(...normalizeMessage(row, sessionId));
-      if (row?.type === 'compaction' && typeof row.summary === 'string') {
+      if (!row) continue;
+      rows.push(row);
+      if (row.type === 'message') messages.push(...normalizeMessage(row, sessionId));
+      if (row.type === 'compaction' && typeof row.summary === 'string') {
         messages.push(createNormalizedMessage({
           id: 'pi:' + row.id, sessionId, provider: 'pi', role: 'assistant', kind: 'text',
           content: row.summary, isCompactSummary: true, timestamp: row.timestamp,
@@ -77,6 +83,7 @@ export const piSessions: IProviderSessions = {
       }
     }
     const { page, hasMore } = sliceTailPage(messages, limit, offset);
-    return { messages: page, total: messages.length, offset, limit, hasMore };
+    const tokenUsage = piUsageSnapshot(latestPiUsage(rows), await piContextWindow(session?.model));
+    return { messages: page, total: messages.length, offset, limit, hasMore, tokenUsage };
   },
 };

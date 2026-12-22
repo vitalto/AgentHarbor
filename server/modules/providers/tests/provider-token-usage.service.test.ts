@@ -82,6 +82,40 @@ test('token usage reports SESSION_NOT_FOUND for an unknown app session id', asyn
   );
 });
 
+test('Pi token usage follows the active branch and uses the selected profile window', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-pi-'));
+  const sessionFile = path.join(directory, 'pi.jsonl');
+  const rows = [
+    { type: 'session', id: 'pi-session' },
+    { type: 'message', id: 'base', parentId: null, message: { role: 'user' } },
+    { type: 'message', id: 'reply', parentId: 'base', message: { role: 'assistant',
+      usage: { input: 20, output: 100, cacheRead: 120_000, cacheWrite: 5, reasoning: 30, totalTokens: 120_125 } } },
+    { type: 'message', id: 'other-branch', parentId: 'base', message: { role: 'assistant',
+      usage: { input: 240_000, output: 500 } } },
+    { type: 'message', id: 'error', parentId: 'reply', message: { role: 'assistant',
+      stopReason: 'error', usage: { totalTokens: 1 } } },
+  ];
+  try {
+    await writeFile(sessionFile, rows.map(row => JSON.stringify(row)).join('\n'));
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ provider: 'pi', model: 'Agent+context', jsonl_path: sessionFile }),
+      getPiContextWindow: async profile => profile === 'Agent+context' ? 262_144 : undefined,
+    });
+    const usage = await service.getSessionTokenUsage('app-session');
+    assert.equal(usage.used, 120_125);
+    assert.equal(usage.total, 262_144);
+    assert.equal(usage.inputTokens, 120_025);
+    assert.equal(usage.outputTokens, 100);
+    assert.equal(usage.cacheReadTokens, 120_000);
+
+    await writeFile(sessionFile, [...rows, { type: 'compaction', id: 'compact', parentId: 'error',
+      tokensBefore: 120_125 }].map(row => JSON.stringify(row)).join('\n'));
+    assert.equal((await service.getSessionTokenUsage('app-session')).used, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('the Claude summarizer reads the newest assistant turn, not the whole conversation', () => {
   const entries = [
     { type: 'assistant', message: { usage: { input_tokens: 5, cache_read_input_tokens: 1000, output_tokens: 50 } } },
