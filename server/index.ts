@@ -16,6 +16,7 @@ import {
     createOpenCodeLifecycle,
     openCodeTerminal,
     initializeSessionsWatcher,
+    piTerminal,
     providerRuntimeService,
     sessionsService,
     startBackgroundCommandReminders,
@@ -432,7 +433,7 @@ async function startServer() {
         startIdleReaper((providerSessionId) => {
             const session = sessionsDb.getSessionByProviderSessionId(providerSessionId);
             return Boolean(session && chatRunRegistry.isProcessing(session.session_id));
-        }, openCodeLifecycle.sweepIdle);
+        }, openCodeLifecycle.sweepIdle, () => piTerminal.sweepIdle(id => chatRunRegistry.isProcessing(id)));
         startBackgroundCommandReminders(openCodeLifecycle.sweepReminders);
         startApiErrorRetries(openCodeLifecycle.sweepRetries);
         startShutdownWhenIdle(openCodeLifecycle.findUnfinishedAgents);

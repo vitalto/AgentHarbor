@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,8 +8,10 @@ import test from 'node:test';
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { piCatalog, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
 import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
+import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { tmuxService } from '@/modules/tmux/index.js';
 
 test('Pi catalog follows launcher profiles and defaults to Agent when available', () => {
   const inventory = { profiles: ['Fast', 'NewProfile'].map(id => ({ id, model: id, context: 32768, slots: 1, lan: false, available: true })), contextMode: false, installed: true, busy: false };
@@ -81,6 +83,105 @@ test('Pi publishes the settled status after Windows temporarily locks the status
   await events.get('agent_settled')?.({ aborted: false }, context);
   assert.equal(JSON.parse(await readFile(status, 'utf8')).busy, false);
   assert.equal(blockedRenames, 0);
+});
+
+test('Pi closes an unattended empty terminal after the shared idle limit and keeps its transcript', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ah-pi-idle-'));
+  const keys = ['DATABASE_PATH', 'AH_STATE_DIR', 'AH_IDLE_CLOSE_MINUTES'] as const;
+  const previous = keys.map(key => process.env[key]);
+  t.after(async () => {
+    closeConnection();
+    for (const [index, key] of keys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }
+    assert.match(path.relative(tmpdir(), root), /^ah-pi-idle-[^/\\]+$/);
+    await rm(root, { recursive: true, force: true });
+  });
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  process.env.AH_STATE_DIR = root;
+  process.env.AH_IDLE_CLOSE_MINUTES = '30';
+  await writeFile(process.env.DATABASE_PATH, '', { flag: 'wx' });
+  await initializeDatabase();
+
+  const id = '1dc2b421-b319-4220-8d3c-3a424413cf50';
+  const nativeId = '242abc42-c5ad-4490-bb98-e3d867710ced';
+  const file = piSessionFile(id);
+  const statusPath = file + '.live.json';
+  const inbox = statusPath + '.request.json';
+  const idleSince = new Date(Date.now() - 3_600_000);
+  const transcript = JSON.stringify({ type: 'session', id: nativeId, version: 3, cwd: root, timestamp: idleSince.toISOString() }) + '\n';
+  await mkdir(path.dirname(file));
+  await writeFile(file, transcript);
+  await utimes(file, idleSince, idleSince);
+  sessionsDb.createAppSession(id, 'pi', root, 'Idle test', 'Agent');
+  async function writeStatus(busy: boolean, lastWrite = idleSince) {
+    await writeFile(statusPath, JSON.stringify({ file, id: nativeId, busy, chat: true, timestamp: idleSince.toISOString() }));
+    await utimes(statusPath, lastWrite, lastWrite);
+  }
+
+  const pane = {
+    windowId: '@40', paneId: '%40', windowName: 'ah-pi-' + id, panePid: 40, dead: false,
+    cwd: root, command: 'sh', currentCommand: 'pwsh.exe',
+  };
+  let open = true;
+  let viewers = 0;
+  let draft = '';
+  let activeRun = false;
+  let startDuringInspection = false;
+  const input: { target: string; keys: string[] }[] = [];
+  t.mock.method(tmuxService, 'listPanes', async () => open ? [pane] : []);
+  t.mock.method(tmuxService, 'readWindowOption', async () => id);
+  t.mock.method(tmuxService, 'countViewers', async () => viewers);
+  t.mock.method(tmuxService, 'capturePane', async () => ['Working']);
+  t.mock.method(tmuxService, 'inspectPane', async () => {
+    if (startDuringInspection) activeRun = true;
+    return {
+      lines: ['prior reply', '─'.repeat(80), draft, '─'.repeat(80), root, '↑0 ↓0 0.0%'],
+      cursorX: 0, cursorY: 2, cursorVisible: false, dead: false, title: '',
+    };
+  });
+  t.mock.method(tmuxService, 'sendKeys', async (target: string, keys: string[]) => {
+    input.push({ target, keys });
+    if (target === pane.paneId && keys.join() === 'C-d') open = false;
+  });
+  const sweep = () => piTerminal.sweepIdle(sid => sid === id && activeRun);
+
+  await writeStatus(false, new Date());
+  await sweep();
+  assert.deepEqual(input, [], 'an old transcript must not age a recently opened terminal');
+  await writeStatus(true);
+  await sweep();
+  assert.deepEqual(input, [], 'a confirmed native turn may be quiet beyond the limit');
+  await writeStatus(false);
+  process.env.AH_IDLE_CLOSE_MINUTES = '0';
+  await sweep();
+  assert.deepEqual(input, [], 'the shared off switch applies to Pi');
+  process.env.AH_IDLE_CLOSE_MINUTES = '30';
+  await writeFile(inbox, '{}');
+  await sweep();
+  assert.deepEqual(input, [], 'a Chat request waiting in the inbox keeps the terminal open');
+  await rm(inbox);
+  viewers = 1;
+  await sweep();
+  assert.deepEqual(input, [], 'a viewer keeps the terminal open');
+  viewers = 0;
+  draft = 'unfinished native prompt';
+  await sweep();
+  assert.deepEqual(input, [], 'a native draft must not receive the exit key');
+  draft = '';
+  startDuringInspection = true;
+  await sweep();
+  assert.deepEqual(input, [], 'a new Chat run during inspection keeps the terminal open');
+
+  startDuringInspection = false;
+  activeRun = false;
+  await sweep();
+  assert.deepEqual(input, [{ target: '%40', keys: ['C-d'] }]);
+  assert.equal(open, false);
+  assert.equal(await readFile(file, 'utf8'), transcript);
+  assert.equal(sessionsDb.getSessionById(id)?.provider, 'pi');
 });
 
 test('Pi indexes the native id once and serves chronology across compaction and branches after restart', async (t) => {

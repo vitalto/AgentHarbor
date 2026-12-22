@@ -56,7 +56,7 @@ function toRecord(row: DraftRow): SessionDraftRecord {
 }
 
 export const sessionDraftsDb = {
-  /** OpenCode Runtime respects drafts and persisted queued replies from every Chat viewer of the exact app scope. */
+  /** OpenCode and Pi respect drafts and queued replies from every Chat viewer of the exact app scope. */
   hasPendingDraft(scope: string): boolean {
     return Boolean(getConnection().prepare(`SELECT 1 FROM session_drafts
       WHERE draft_scope=? AND (draft_text<>'' OR queued_message IS NOT NULL) LIMIT 1`).get(scope));

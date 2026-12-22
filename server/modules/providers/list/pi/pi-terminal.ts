@@ -3,17 +3,18 @@ import { copyFile, mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
 import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
 import { piLaunchArguments, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
-import { quoteForShell, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
+import { getAgentConfig, quoteForShell, tmuxService, toLocalPath } from '@/modules/tmux/index.js';
 import type { AgentPane } from '@/modules/tmux/index.js';
-import { AppError, readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord, stripAnsiSequences } from '@/shared/utils.js';
 
 const switching = new Set<string>();
 const starting = new Map<string, Promise<AgentPane>>();
 const interrupting = new Map<string, Promise<boolean>>();
+const idleClosing = new Map<string, Promise<boolean>>();
 
 type PiSession = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -33,23 +34,87 @@ export async function readPiTerminalFailure(paneId: string): Promise<string | un
   return lines.slice(Math.max(0, exit - 4), exit).map(line => line.trim()).filter(Boolean).join(' ') || lines[exit].trim();
 }
 
-async function readActivity(session: PiSession, pane: AgentPane): Promise<'active' | 'idle' | undefined> {
+async function readPaneStatus(session: PiSession, pane: AgentPane) {
   if (pane.dead || pane.windowName !== windowName(session.session_id)) return undefined;
   try {
     const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
     if (!slot) return undefined;
     const file = piSessionFile(slot);
-    const status = readObjectRecord(JSON.parse(await readFile(file + '.live.json', 'utf8')));
-    if (typeof status?.id !== 'string' || typeof status.file !== 'string' || typeof status.busy !== 'boolean') return undefined;
-    const transcript = toLocalPath(status.file, { windowsClaude: process.platform !== 'win32' });
-    const matchesSession = session.provider_session_id
-      ? status.id === session.provider_session_id
-      : slot === session.session_id && transcript === file;
-    if (!matchesSession || (status.busy && await readPiTerminalFailure(pane.paneId))) return undefined;
+    const statusPath = file + '.live.json';
+    const descriptor = await open(statusPath, 'r');
+    try {
+      const status = readObjectRecord(JSON.parse(await descriptor.readFile('utf8')));
+      if (typeof status?.id !== 'string' || typeof status.file !== 'string' || typeof status.busy !== 'boolean') return undefined;
+      const transcript = toLocalPath(status.file, { windowsClaude: process.platform !== 'win32' });
+      const matchesSession = session.provider_session_id
+        ? status.id === session.provider_session_id
+        : slot === session.session_id && transcript === file;
+      if (!matchesSession) return undefined;
+      // The header's timestamp belongs to the conversation. The observer replaces
+      // this file when the terminal opens, starts a turn or settles one.
+      const { mtimeMs: updatedAt } = await descriptor.stat();
+      return { slot, statusPath, updatedAt, busy: status.busy, requestRunning: status.request?.phase === 'running' };
+    } finally {
+      await descriptor.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+async function readActivity(session: PiSession, pane: AgentPane): Promise<'active' | 'idle' | undefined> {
+  try {
+    const status = await readPaneStatus(session, pane);
+    if (!status || (status.busy && await readPiTerminalFailure(pane.paneId))) return undefined;
     return status.busy ? 'active' : 'idle';
   } catch {
     return undefined;
   }
+}
+
+async function readIdleStatus(session: PiSession, pane: AgentPane) {
+  const status = await readPaneStatus(session, pane);
+  const limit = getAgentConfig().idleCloseMinutes * 60_000;
+  if (!status || status.busy || status.requestRunning || switching.has(status.slot) || limit <= 0
+    || !status.updatedAt || Date.now() - status.updatedAt < limit) return undefined;
+  const inboxExists = await stat(status.statusPath + '.request.json').then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error;
+    return false;
+  });
+  return inboxExists ? undefined : status;
+}
+
+async function waitForExit(id: string, pane: AgentPane): Promise<boolean> {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const current = await findWindow(id);
+    if (!current || current.paneId !== pane.paneId || current.panePid !== pane.panePid) return true;
+    await delay(500);
+  }
+  return false;
+}
+
+async function closeWhenIdle(session: PiSession, pane: AgentPane, isRunActive: (id: string) => boolean): Promise<boolean> {
+  const id = session.session_id;
+  const hasWork = () => starting.has(id) || isRunActive(id) || sessionDraftsDb.hasPendingDraft(id);
+  if (hasWork()) return false;
+  const status = await readIdleStatus(session, pane);
+  if (!status || await tmuxService.countViewers(pane.windowId, true) > 0) return false;
+
+  const screen = await tmuxService.inspectPane(pane.paneId);
+  const lines = screen.lines.map(line => stripAnsiSequences(line).trimEnd());
+  const bottom = lines.map(line => /^─+$/u.test(line)).lastIndexOf(true);
+  // Pi renders an empty one-line composer between matching rules. Ctrl+D is
+  // its native exit there; in a draft the same key can delete a character.
+  if (screen.dead || bottom < 2 || lines[bottom - 2] !== lines[bottom] || lines[bottom - 1] !== ''
+    || (screen.cursorVisible && screen.cursorY !== bottom - 1)) return false;
+
+  const current = await findWindow(id);
+  if (!current || current.windowId !== pane.windowId || current.paneId !== pane.paneId || current.panePid !== pane.panePid) return false;
+  const fresh = await readIdleStatus(session, current);
+  if (!fresh || fresh.slot !== status.slot || fresh.updatedAt !== status.updatedAt
+    || await tmuxService.countViewers(pane.windowId, true) > 0 || hasWork() || switching.has(fresh.slot)) return false;
+  await tmuxService.sendKeys(pane.paneId, ['C-d']);
+  return waitForExit(id, pane);
 }
 
 async function interruptTurn(id: string): Promise<boolean> {
@@ -126,6 +191,8 @@ async function readRecordedThinking(file: string): Promise<string | null> {
 /** Provider sessions and the Shell websocket share this persistent terminal. */
 export const piTerminal = {
   ensure(id: string): Promise<AgentPane> {
+    const closing = idleClosing.get(id);
+    if (closing) return closing.then(() => piTerminal.ensure(id));
     let pending = starting.get(id);
     if (!pending) {
       pending = startWindow(id).finally(() => starting.delete(id));
@@ -169,10 +236,12 @@ export const piTerminal = {
   },
 
   async newConversation(id: string): Promise<string> {
+    await idleClosing.get(id);
     const pane = await findWindow(id);
     const previous = sessionsDb.getSessionById(id);
     if (!pane || previous?.provider !== 'pi' || !previous.model || !previous.project_path) throw Error('Open the Pi terminal first.');
     const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
+    if (idleClosing.has(id)) throw Error('The idle Pi terminal is closing. Open it again to start a new dialogue.');
     if (!slot || switching.has(slot)) throw Error('Pi is already switching conversations.');
     const root = path.dirname(piSessionFile(slot));
     const statusPath = piSessionFile(slot) + '.live.json';
@@ -207,6 +276,7 @@ export const piTerminal = {
   },
 
   async close(id: string): Promise<boolean> {
+    if (await idleClosing.get(id)) return true;
     const pane = await (starting.get(id) ?? findWindow(id));
     if (!pane) return false;
     const slot = await tmuxService.readWindowOption(pane.windowId, '@ah-pi-slot');
@@ -227,10 +297,7 @@ export const piTerminal = {
       return true;
     }
     // Give the launcher its normal finally block so it can release its model and laptop worker.
-    for (let attempt = 0; attempt < 30; attempt++) {
-      if (!(await findWindow(id))) return true;
-      await delay(500);
-    }
+    if (await waitForExit(id, pane)) return true;
     throw new AppError('Pi has not exited. Use Ctrl+C in its terminal and wait for LocalAgentLab cleanup.', {
       code: 'PI_STOP_PENDING', statusCode: 409,
     });
@@ -243,5 +310,20 @@ export const piTerminal = {
       return session?.provider === 'pi' ? [{ session, pane }] : [];
     });
     return Promise.all(windows.map(async entry => ({ ...entry, activity: await readActivity(entry.session, entry.pane) })));
+  },
+
+  /** Called by server startup's idle sweep to release unattended Pi terminals through native shutdown. */
+  async sweepIdle(isRunActive: (id: string) => boolean): Promise<void> {
+    if (getAgentConfig().idleCloseMinutes <= 0) return;
+    for (const { session, pane, activity } of await piTerminal.list()) {
+      const id = session.session_id;
+      if (activity !== 'idle' || idleClosing.has(id)) continue;
+      const pending = closeWhenIdle(session, pane, isRunActive).catch(error => {
+        console.error('[AgentHarbor] Pi idle maintenance failed:', error);
+        return false;
+      }).finally(() => idleClosing.delete(id));
+      idleClosing.set(id, pending);
+      if (await pending) console.log(`[AgentHarbor] closed idle Pi window: ${pane.windowName}`);
+    }
   },
 };
