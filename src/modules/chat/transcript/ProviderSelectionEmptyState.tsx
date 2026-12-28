@@ -111,8 +111,10 @@ export default function ProviderSelectionEmptyState({
     () => PROVIDER_META.flatMap<ModelGroup>((meta) => {
       const options = providerModelCatalog[meta.id]?.OPTIONS ?? [];
       if (meta.id === 'claude') {
-        const local = options.filter(option => option.localProfile);
+        const chatgpt = options.filter(option => option.localProfile?.engine === 'ChatGPT');
+        const local = options.filter(option => option.localProfile && option.localProfile.engine !== 'ChatGPT');
         return [
+          ...(chatgpt.length ? [{ key: 'claude-chatgpt', provider: meta.id, name: 'Claude Code · ChatGPT', models: chatgpt }] : []),
           ...(local.length ? [{ key: 'claude-local', provider: meta.id, name: 'Claude Code · Local', models: local }] : []),
           { key: meta.id, provider: meta.id, name: meta.name, models: options.filter(option => !option.localProfile) },
         ];

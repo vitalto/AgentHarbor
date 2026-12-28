@@ -54,9 +54,8 @@ try {
         }
         $listening = @(Get-NetTCPConnection -LocalPort 8640 -State Listen -ErrorAction SilentlyContinue).Count -gt 0
         @{
-            profiles = @($catalog.profiles | Where-Object { $_.engine -ne 'llama.cpp' })
+            profiles = @($catalog.profiles | Where-Object { $_.engine -in @('Basalt', $null) })
             claudeProfiles = if ($catalog.installed) { @($catalog.profiles) } else { @() }
-            codex = $catalog.codex -eq $true
             shared = $catalog.shared
             contextMode = Test-Path 'C:/AI/envs/local-agent/node_modules/context-mode/pi/index.js' -PathType Leaf
             installed = Test-Path 'C:/AI/envs/local-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js' -PathType Leaf

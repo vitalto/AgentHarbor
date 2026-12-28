@@ -80,7 +80,7 @@ export type ProviderModelOption = {
   /** True for user-created rows; false for immutable AgentHarbor defaults. */
   isCustom?: boolean;
   /** LocalAgentLab launch plan for Pi or Claude Code. */
-  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean; codex?: boolean };
+  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean; engine?: string };
   effort?: {
     default?: string;
     values: {

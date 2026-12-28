@@ -78,7 +78,7 @@ export function claudeProjectDirectory(cwd: string, home: string): string {
 }
 
 function localClaudeCommand(config: AgentConfig, model: string, effort: string, sessionId: string, resume: boolean): string {
-  if (!/^local:[A-Za-z][A-Za-z0-9-]*$/.test(model) || !config.windowsClaude || !/^\/mnt\/[a-z]\//i.test(config.claudeCommand)) {
+  if (!/^local:[A-Za-z][A-Za-z0-9.-]*$/.test(model) || !config.windowsClaude || !/^\/mnt\/[a-z]\//i.test(config.claudeCommand)) {
     throw new Error('Local Claude Code requires a Windows launcher in WSL and a valid LocalAgentLab profile.');
   }
   const launcher = process.env.AH_PI_LAUNCHER || 'D:/Develop/LocalAgentLab/tools/Start-LocalAgent.ps1';

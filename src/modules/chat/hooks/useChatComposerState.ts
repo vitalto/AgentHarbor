@@ -823,8 +823,7 @@ export function useChatComposerState({
           (commandName === '/help' || commandName === '/models'
             ? ({ name: commandName, namespace: 'builtin', type: 'built-in' } as const)
             : undefined);
-        const codexPlugin = provider === 'claude' && currentProviderModel.startsWith('local:') && commandName.startsWith('/codex:');
-        if (matchedCommand && matchedCommand.type !== 'skill' && !codexPlugin) {
+        if (matchedCommand && matchedCommand.type !== 'skill') {
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);
           recordSentMessage(currentInput);
           setInput('');

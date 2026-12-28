@@ -14,16 +14,24 @@ import { providerModelsService } from '@/modules/providers/services/provider-mod
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { tmuxService } from '@/modules/tmux/index.js';
 
+test('ChatGPT has a dedicated Claude Code profile and uses no GPU slots', () => {
+  const [chat] = localClaudeCatalog({
+    profiles: [{ id: 'ChatGPT-gpt-6.3-astra', model: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', context: 272000, slots: 0, lan: false, available: true, engine: 'ChatGPT' }],
+  });
+  assert.equal(chat.value, 'local:ChatGPT-gpt-6.3-astra');
+  assert.match(chat.description ?? '', /ChatGPT/);
+  assert.doesNotMatch(chat.description ?? '', /GPU|slot/);
+  assert.equal(chat.localProfile?.context, 272000);
+});
+
 test('Claude lists the available launch profiles independently of Pi and pins profiles sharing an alias', () => {
   const profile = { id: 'Agent', model: 'qwen4', context: 262144, slots: 2, lan: false, available: true, quantization: 'STQ 4 bpw' };
   const options = localClaudeCatalog({
-    codex: true,
     profiles: [profile, { ...profile, id: 'QwenStq4', slots: 1 }, { ...profile, id: 'Missing', available: false }],
   });
   assert.deepEqual(options.map(option => option.value), ['local:Agent', 'local:QwenStq4']);
   assert.match(options[0].label, /STQ 4 bpw/);
   assert.match(options[0].description ?? '', /262,144.*2 slots/);
-  assert.equal(options[0].localProfile?.codex, true);
   assert.equal(options[0].localProfile?.slots, 2);
 });
 

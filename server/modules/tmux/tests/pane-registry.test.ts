@@ -115,6 +115,8 @@ test('local Claude resumes with the pinned profile and excludes cloud launch arg
   assert.match(launch.command, /'-ClaudeProfile' 'QwenStq4'/);
   assert.match(launch.command, /'-ClaudeSessionId' 'native-id' '-ClaudeResume'/);
   assert.doesNotMatch(launch.command, /dangerously-skip-permissions|--model|claude\.exe/);
+  const gpt = buildAgentLaunch(config, { newSessionId: 'native-id', local: { model: 'local:ChatGPT-gpt-6.3-astra', effort: 'high' } });
+  assert.match(gpt.command, /'-ClaudeProfile' 'ChatGPT-gpt-6\.3-astra'/);
   assert.throws(() => buildAgentLaunch(config, { local: { model: 'local:../other', effort: 'high' } }));
 });
 

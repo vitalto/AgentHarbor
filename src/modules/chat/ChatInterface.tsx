@@ -380,9 +380,8 @@ function ChatInterface({
   // Lets other modules (the quick settings Commands tab) hand text to the
   // composer: append it after a separating space, then focus the textarea with
   // the caret at the end once React has rendered the new value.
-  const insertComposerText = useCallback((text: string, prefix = false) => {
+  const insertComposerText = useCallback((text: string) => {
     setInput((previous) => {
-      if (prefix) return text + previous;
       const separator = previous && !/\s$/.test(previous) ? ' ' : '';
       return `${previous}${separator}${text}`;
     });
@@ -643,27 +642,15 @@ function ChatInterface({
           tokenBudget={tokenBudget}
           onShowTokenUsage={showCostModal}
           modelControl={(
-            <>
-              <ComposerModelButton
-                provider={provider}
-                lastReply={lastReply}
-                followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
-                selectedModelLabel={selectedModel?.label ?? currentProviderModel}
-                selectedEffort={currentProviderEffort}
-                catalogEffort={selectedModel?.effort?.default}
-                onClick={showModelsModal}
-              />
-              {provider === 'claude' && selectedModel?.localProfile?.codex && !input.trimStart().startsWith('/') && (
-                <button
-                  type="button"
-                  title="Delegate this request to ChatGPT through Codex"
-                  className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={() => insertComposerText('/codex:rescue --wait ', true)}
-                >
-                  ChatGPT
-                </button>
-              )}
-            </>
+            <ComposerModelButton
+              provider={provider}
+              lastReply={lastReply}
+              followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
+              selectedModelLabel={selectedModel?.label ?? currentProviderModel}
+              selectedEffort={currentProviderEffort}
+              catalogEffort={selectedModel?.effort?.default}
+              onClick={showModelsModal}
+            />
           )}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}

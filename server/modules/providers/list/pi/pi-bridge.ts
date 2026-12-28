@@ -86,7 +86,6 @@ export type LocalProfile = {
 type Inventory = {
   profiles: LocalProfile[];
   claudeProfiles?: LocalProfile[];
-  codex?: boolean;
   installed: boolean; contextMode: boolean; busy: boolean;
   shared?: { profile: string; phase: string; users: string[] };
 };
