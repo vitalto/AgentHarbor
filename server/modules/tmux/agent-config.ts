@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { localClaudeHome } from '@/shared/utils.js';
 
 import {
   AGENT_SETTING_RULES,
@@ -21,6 +22,14 @@ export type AgentConfig = AgentSettings & {
   /** WSL distro name, needed to express Linux-only paths to a Windows Claude. */
   wslDistro: string | null;
 };
+
+export function isLocalClaudeModel(model: string | null | undefined): boolean {
+  return Boolean(model?.startsWith('local:'));
+}
+
+export function claudeHomes(config: AgentConfig): string[] {
+  return config.windowsClaude ? [...new Set([config.claudeHome, localClaudeHome()])] : [config.claudeHome];
+}
 
 function readNonNegativeNumber(value: string | undefined, fallback: number): number {
   const parsed = Number(value?.trim());

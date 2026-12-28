@@ -296,7 +296,8 @@ function codexRolloutLocations(file: string) {
 }
 
 function claudeTranscriptLocations(file: string) {
-  const home = getClaudeConfigDir();
+  const local = localClaudeHome();
+  const home = file.startsWith(path.join(local, 'projects') + path.sep) ? local : getClaudeConfigDir();
   const relative = path.relative(path.join(home, 'projects'), file);
   if (path.isAbsolute(relative)) return null;
   const parts = relative.split(path.sep);
@@ -462,6 +463,10 @@ export async function* readCodexTranscriptEntries(file: string, start = 0): Asyn
 export function getClaudeConfigDir(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR?.trim();
   return configured && path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.claude');
+}
+
+export function localClaudeHome(): string {
+  return process.platform === 'win32' ? 'C:/AI/outputs/local-agent/claude' : '/mnt/c/AI/outputs/local-agent/claude';
 }
 
 /**

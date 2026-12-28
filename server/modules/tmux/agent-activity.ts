@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { getAgentConfig, type AgentConfig } from '@/modules/tmux/agent-config.js';
+import { claudeHomes, getAgentConfig, type AgentConfig } from '@/modules/tmux/agent-config.js';
 import { readClaudeProcesses, type ClaudeProcess } from '@/modules/tmux/claude-status.js';
 import type { OpenCodeRuntimeSnapshot } from '@/shared/types.js';
 
@@ -90,7 +90,6 @@ export function claudeProjectDirectoryName(cwd: string): string {
 const projectDirectoryBySession = new Map<string, string>();
 
 async function findProjectDirectory(config: AgentConfig, claude: ClaudeProcess): Promise<string | null> {
-  const projectsDirectory = path.join(config.claudeHome, 'projects');
   const holdsTranscript = (directory: string) => fsp.access(path.join(directory, `${claude.providerSessionId}.jsonl`))
     .then(() => true, () => false);
 
@@ -100,12 +99,15 @@ async function findProjectDirectory(config: AgentConfig, claude: ClaudeProcess):
   }
   // A session resumed from another directory, or a cwd long enough for Claude to shorten, lives elsewhere: search them all.
   const guessed = claude.cwd ? [claudeProjectDirectoryName(claude.cwd)] : [];
-  const everyProject = await fsp.readdir(projectsDirectory).catch(() => [] as string[]);
-  for (const name of [...guessed, ...everyProject]) {
-    const directory = path.join(projectsDirectory, name);
-    if (await holdsTranscript(directory)) {
-      projectDirectoryBySession.set(claude.providerSessionId, directory);
-      return directory;
+  for (const home of claudeHomes(config)) {
+    const projectsDirectory = path.join(home, 'projects');
+    const everyProject = await fsp.readdir(projectsDirectory).catch(() => [] as string[]);
+    for (const name of [...guessed, ...everyProject]) {
+      const directory = path.join(projectsDirectory, name);
+      if (await holdsTranscript(directory)) {
+        projectDirectoryBySession.set(claude.providerSessionId, directory);
+        return directory;
+      }
     }
   }
   return null;

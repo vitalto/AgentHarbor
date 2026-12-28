@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { retainSessionTranscript } from '@/shared/index.js';
-import { toLocalPath } from '@/modules/tmux/index.js';
+import { claudeHomes, getAgentConfig, isLocalClaudeModel, toLocalPath } from '@/modules/tmux/index.js';
 import {
   buildLookupMap,
   extractFirstValidJsonlData,
@@ -13,6 +13,7 @@ import {
   readFileTimestamps,
   readLastTranscriptEntryTime,
   getClaudeConfigDir,
+  localClaudeHome,
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
@@ -66,8 +67,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * Scans ~/.claude/projects and upserts discovered sessions into DB.
    */
   async synchronize(since?: Date): Promise<number> {
+    let count = 0;
+    for (const home of claudeHomes(getAgentConfig())) count += await this.synchronizeHome(home, since);
+    return count;
+  }
+
+  private async synchronizeHome(home: string, since?: Date): Promise<number> {
     const files = await findFilesRecursivelyCreatedAfter(
-      path.join(this.claudeHome, 'projects'),
+      path.join(home, 'projects'),
       '.jsonl',
       since ?? null,
       { skipDirectoryNames: NON_SESSION_TRANSCRIPT_DIRECTORIES }
@@ -76,7 +83,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return 0;
     }
 
-    const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
+    const nameMap = await buildLookupMap(path.join(home, 'history.jsonl'), 'sessionId', 'display');
 
     let processed = 0;
     for (const filePath of files) {
@@ -84,7 +91,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         continue;
       }
 
-      const parsed = await this.processSessionFile(filePath, nameMap);
+      const parsed = await this.processSessionFile(filePath, nameMap, home !== this.claudeHome);
       if (!parsed) {
         continue;
       }
@@ -127,8 +134,10 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
-    const parsed = await this.processSessionFile(filePath, nameMap);
+    const local = filePath.startsWith(localClaudeHome() + path.sep);
+    const home = local ? localClaudeHome() : this.claudeHome;
+    const nameMap = await buildLookupMap(path.join(home, 'history.jsonl'), 'sessionId', 'display');
+    const parsed = await this.processSessionFile(filePath, nameMap, local);
     if (!parsed) {
       return null;
     }
@@ -153,7 +162,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    */
   private async processSessionFile(
     filePath: string,
-    nameMap: Map<string, string>
+    nameMap: Map<string, string>,
+    local: boolean,
   ): Promise<ParsedSession | null> {
     const parsed = await extractFirstValidJsonlData<{ sessionId: string; projectPath: string }>(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
@@ -179,6 +189,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     // ids must be resolved through the provider-id mapping first.
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
+    // A standalone la session has no pinned profile, and the same alias can serve different windows.
+    if (local !== isLocalClaudeModel(existingSession?.model)) return null;
     const existingSessionName = existingSession?.custom_name;
     if (existingSession?.custom_name_is_manual) {
       return {

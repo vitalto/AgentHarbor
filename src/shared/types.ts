@@ -15,7 +15,7 @@ export type ProviderModelOption = {
   recordId?: number;
   isCustom?: boolean;
   /** The LocalAgentLab launch plan for a Pi option, including its Context Mode variant. */
-  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean };
+  localProfile?: { model: string; context: number; slots: number; lan: boolean; contextMode: boolean; codex?: boolean };
   effort?: {
     default?: string;
     values: {

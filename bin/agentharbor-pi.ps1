@@ -33,7 +33,9 @@ try {
         exit
     }
     if ($Inspect) {
-        $catalog = & $Launcher -SharedCatalog | ConvertFrom-Json
+        $supportsClaude = $ast.ParamBlock.Parameters.Name.VariablePath.UserPath -contains 'ClaudeCatalog'
+        $catalog = if ($supportsClaude) { & $Launcher -ClaudeCatalog | ConvertFrom-Json }
+            else { & $Launcher -SharedCatalog | ConvertFrom-Json }
         if (!$catalog.profiles) { throw "LocalAgentLab shared Basalt support is unavailable." }
         $mutex = $null
         try { $mutex = [Threading.Mutex]::OpenExisting('Local\LocalAgentLab.LocalModel') }
@@ -52,7 +54,9 @@ try {
         }
         $listening = @(Get-NetTCPConnection -LocalPort 8640 -State Listen -ErrorAction SilentlyContinue).Count -gt 0
         @{
-            profiles = $catalog.profiles
+            profiles = @($catalog.profiles | Where-Object { $_.engine -ne 'llama.cpp' })
+            claudeProfiles = if ($catalog.installed) { @($catalog.profiles) } else { @() }
+            codex = $catalog.codex -eq $true
             shared = $catalog.shared
             contextMode = Test-Path 'C:/AI/envs/local-agent/node_modules/context-mode/pi/index.js' -PathType Leaf
             installed = Test-Path 'C:/AI/envs/local-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js' -PathType Leaf

@@ -133,6 +133,16 @@ const createTestService = (options: {
   return { service, catalog, sessions };
 };
 
+test('a Claude transcript keeps its original connection across picker changes and stale sends', () => {
+  const sessions = createSessionStore({ local: 'local:Agent', cloud: 'default' });
+  const { service } = createTestService({ sessions });
+  assert.throws(() => service.setSessionModel('claude', 'local', 'local:QwenStq4'), /new Claude/);
+  assert.throws(() => service.setSessionModel('claude', 'local', 'default'), /new Claude/);
+  assert.throws(() => service.setSessionModel('claude', 'cloud', 'local:Agent'), /new Claude/);
+  assert.equal(service.setSessionModel('claude', 'local', 'local:Agent')?.model, 'local:Agent');
+  assert.equal(service.setSessionModel('claude', 'cloud', 'opus')?.model, 'opus');
+});
+
 test('provider catalogs merge source-controlled defaults with custom persistence rows', async () => {
   const calls: LLMProvider[] = [];
   const { service, catalog } = createTestService({ onCatalogRead: (provider) => calls.push(provider) });

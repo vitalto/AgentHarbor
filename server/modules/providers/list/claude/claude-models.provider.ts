@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { claudeLocalOptions } from '@/modules/providers/list/claude/claude-local.js';
 import { findAgentWindow } from '@/modules/tmux/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
@@ -302,7 +303,8 @@ export class ClaudeProviderModels implements IProviderModels {
     // const supportedModels = await queryInstance.supportedModels();
     // queryInstance.close();
     // return buildClaudeModelsDefinition(supportedModels);
-    return CLAUDE_PREDEFINED_MODELS;
+    const local = await claudeLocalOptions();
+    return { ...CLAUDE_PREDEFINED_MODELS, OPTIONS: [...local, ...CLAUDE_PREDEFINED_MODELS.OPTIONS] };
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {

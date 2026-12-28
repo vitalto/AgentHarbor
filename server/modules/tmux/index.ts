@@ -3,7 +3,8 @@ export type { AgentConfig, AgentSettingsOverview } from '@/modules/tmux/agent-co
 export { loadStoredAgentSettings, saveAgentSettings } from '@/modules/tmux/agent-settings.js';
 export { findOpenCodeUnfinishedWork, findTranscriptPath, findUnfinishedAgents } from '@/modules/tmux/agent-activity.js';
 export type { UnfinishedAgent, UnfinishedWork } from '@/modules/tmux/agent-activity.js';
-export { quoteForShell, writeHookSettings } from '@/modules/tmux/agent-launch.js';
+export { claudeProjectDirectory, quoteForShell, writeHookSettings } from '@/modules/tmux/agent-launch.js';
+export { claudeHomes, isLocalClaudeModel } from '@/modules/tmux/agent-config.js';
 export { stopBackgroundCommand } from '@/modules/tmux/background-commands.js';
 export { stageAttachmentForClaude } from '@/modules/tmux/attachment-staging.js';
 export {

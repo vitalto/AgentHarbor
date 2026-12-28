@@ -78,8 +78,15 @@ async function bridgeArguments(): Promise<string[]> {
   return ['-NoProfile', '-NonInteractive', '-File', script, '-Launcher', await windowsPath(launcher)];
 }
 
+export type LocalProfile = {
+  id: string; model: string; quantization?: string | null; context: number; slots: number; lan: boolean;
+  available: boolean; defaultThinking?: string; engine?: string; label?: string;
+};
+
 type Inventory = {
-  profiles: Array<{ id: string; model: string; quantization?: string | null; context: number; slots: number; lan: boolean; available: boolean; defaultThinking?: string }>;
+  profiles: LocalProfile[];
+  claudeProfiles?: LocalProfile[];
+  codex?: boolean;
   installed: boolean; contextMode: boolean; busy: boolean;
   shared?: { profile: string; phase: string; users: string[] };
 };

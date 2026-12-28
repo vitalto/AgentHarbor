@@ -256,7 +256,12 @@ function ModelsContent({
   const [managingModels, setManagingModels] = useState(false);
   const providerLabel = getProviderDisplayName(currentProvider, currentProvider);
   const liveDefinition = providerModelCatalog[currentProvider];
-  const availableOptions = useMemo(() => liveDefinition?.OPTIONS ?? [], [liveDefinition]);
+  const pinnedLocal = currentProvider === 'claude' && Boolean(currentSessionId) && currentModel.startsWith('local:');
+  const availableOptions = useMemo(() => {
+    const options = liveDefinition?.OPTIONS ?? [];
+    if (currentProvider !== 'claude' || !currentSessionId) return options;
+    return options.filter(option => pinnedLocal ? option.value === currentModel : !option.localProfile);
+  }, [liveDefinition, currentProvider, currentSessionId, currentModel, pinnedLocal]);
   const filteredOptions = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
@@ -468,6 +473,8 @@ function ModelsContent({
       <p className="shrink-0 text-[11px] leading-4 text-muted-foreground">
         {selectionNotice ? (
           <span className="text-foreground">{selectionNotice}</span>
+        ) : pinnedLocal ? (
+          'Start a new Claude Code session to use a different model.'
         ) : currentProvider === 'pi' ? (
           'Select the profile for this Pi session. To use a different profile later, start a separate session.'
         ) : hasConcreteSessionId ? (

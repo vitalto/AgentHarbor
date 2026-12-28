@@ -3,6 +3,7 @@ import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-run
 import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
+import { isLocalClaudeModel } from '@/modules/tmux/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
   CustomProviderModelInput,
@@ -197,7 +198,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     modelId: string,
     currentRecordId?: number,
   ): void => {
-    if (predefined.OPTIONS.some((option) => option.value === modelId)) {
+    if ((provider === 'claude' && isLocalClaudeModel(modelId)) || predefined.OPTIONS.some((option) => option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,
@@ -338,6 +339,12 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const recordedSelection = readRecordedSessionSelection(provider, normalizedSessionId);
     if (!recordedSelection) {
       return null;
+    }
+    if (provider === 'claude' && recordedSelection.model !== normalizedModel
+      && (isLocalClaudeModel(recordedSelection.model) || isLocalClaudeModel(normalizedModel))) {
+      throw new AppError('Start a new Claude Code session to change the connection or local profile.', {
+        code: 'CLAUDE_PROFILE_LOCKED', statusCode: 409,
+      });
     }
     if (provider === 'pi' && recordedSelection.model && recordedSelection.model !== normalizedModel) {
       throw new AppError('Start a new Pi session to change the profile or Context Mode.', {

@@ -823,7 +823,8 @@ export function useChatComposerState({
           (commandName === '/help' || commandName === '/models'
             ? ({ name: commandName, namespace: 'builtin', type: 'built-in' } as const)
             : undefined);
-        if (matchedCommand && matchedCommand.type !== 'skill') {
+        const codexPlugin = provider === 'claude' && currentProviderModel.startsWith('local:') && commandName.startsWith('/codex:');
+        if (matchedCommand && matchedCommand.type !== 'skill' && !codexPlugin) {
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);
           recordSentMessage(currentInput);
           setInput('');
@@ -875,7 +876,7 @@ export function useChatComposerState({
             provider,
             projectPath: resolvedProjectPath,
             initialMessage: messageContent,
-            ...(provider === 'pi' && { model: currentProviderModel || undefined }),
+            ...((provider === 'pi' || provider === 'claude') && { model: currentProviderModel || undefined }),
           });
           if (!response.ok) {
             const error = await response.json().catch(() => null);

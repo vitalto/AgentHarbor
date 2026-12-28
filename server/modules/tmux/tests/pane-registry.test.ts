@@ -104,6 +104,20 @@ test('launch command registers the pane through the hook', async (t) => {
   assert.match(chosen.command, / '--model' 'sonnet\[1m\]' '--effort' 'max' --resume 'abc'$/);
 });
 
+test('local Claude resumes with the pinned profile and excludes cloud launch arguments', async (t) => {
+  const { config, cleanup } = await setup([]);
+  t.after(cleanup);
+  const launch = buildAgentLaunch({ ...config, claudeArgs: '--dangerously-skip-permissions' }, {
+    resumeSessionId: 'native-id',
+    local: { model: 'local:QwenStq4', effort: 'high' },
+    selectionArgs: ['--model', 'local:QwenStq4'],
+  });
+  assert.match(launch.command, /'-ClaudeProfile' 'QwenStq4'/);
+  assert.match(launch.command, /'-ClaudeSessionId' 'native-id' '-ClaudeResume'/);
+  assert.doesNotMatch(launch.command, /dangerously-skip-permissions|--model|claude\.exe/);
+  assert.throws(() => buildAgentLaunch(config, { local: { model: 'local:../other', effort: 'high' } }));
+});
+
 test('the PreToolUse hook sends UAC attempts to elevate, only once the broker is installed', async (t) => {
   const { config, cleanup } = await setup([]);
   t.after(cleanup);

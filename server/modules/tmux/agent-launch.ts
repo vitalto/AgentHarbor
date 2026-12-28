@@ -11,8 +11,12 @@ import { toClaudePath } from '@/modules/tmux/path-translation.js';
  */
 export const PANES_DIRECTORY = 'panes';
 
-const HOOK_COMMAND =
-  'if [ -n "$AH_PANE" ]; then mkdir -p "$AH_STATE_DIR/panes" && cat > "$AH_STATE_DIR/panes/$AH_PANE.json"; else cat > /dev/null; fi';
+// WSLENV /p supplies a Windows UNC path. Git Bash needs forward slashes for the share.
+const HOOK_COMMAND = String.raw`if [ -n "$AH_PANE" ]; then
+  state=$(printf '%s' "$AH_STATE_DIR" | tr '\134' '/')
+  if [ ! -d "$state/panes" ]; then mkdir -p "$state/panes" || exit 1; fi
+  cat > "$state/panes/$AH_PANE.json"
+else cat > /dev/null; fi`;
 
 const ELEVATION_HINT =
   'UAC prompts cannot be answered here: the user is remote and nobody can click a prompt on this PC. '
@@ -68,9 +72,27 @@ export function writeHookSettings(config: AgentConfig): string {
 
 export type AgentLaunch = { command: string; env: Record<string, string> };
 
+export function claudeProjectDirectory(cwd: string, home: string): string {
+  const project = toClaudePath(cwd).replace(/[^a-zA-Z0-9-]/g, '-');
+  return path.join(home, 'projects', project);
+}
+
+function localClaudeCommand(config: AgentConfig, model: string, effort: string, sessionId: string, resume: boolean): string {
+  if (!/^local:[A-Za-z][A-Za-z0-9-]*$/.test(model) || !config.windowsClaude || !/^\/mnt\/[a-z]\//i.test(config.claudeCommand)) {
+    throw new Error('Local Claude Code requires a Windows launcher in WSL and a valid LocalAgentLab profile.');
+  }
+  const launcher = process.env.AH_PI_LAUNCHER || 'D:/Develop/LocalAgentLab/tools/Start-LocalAgent.ps1';
+  const args = ['/mnt/c/Program Files/PowerShell/7/pwsh.exe', '-NoProfile', '-File', toClaudePath(launcher, config),
+    '-ClaudeProfile', model.slice('local:'.length), '-ClaudeSettings', toClaudePath(hookSettingsPath(config), config),
+    '-ClaudeSessionId', sessionId];
+  if (resume) args.push('-ClaudeResume');
+  if (['low', 'medium', 'high'].includes(effort)) args.push('-ClaudeEffort', effort);
+  return args.map(quoteForShell).join(' ');
+}
+
 export function buildAgentLaunch(
   config: AgentConfig,
-  input: { resumeSessionId?: string; newSessionId?: string; selectionArgs?: string[] },
+  input: { resumeSessionId?: string; newSessionId?: string; selectionArgs?: string[]; local?: { model: string; effort: string } },
 ): AgentLaunch {
   const selectionArgs = (input.selectionArgs ?? []).map((arg) => ` ${quoteForShell(arg)}`).join('');
   const sessionArgs = input.resumeSessionId
@@ -82,7 +104,10 @@ export function buildAgentLaunch(
 
   // `exec` makes Claude the pane process, so `$$` here equals tmux's #{pane_pid}.
   const extraArgs = config.claudeArgs ? ` ${config.claudeArgs}` : '';
-  const command = `export AH_PANE="\${TMUX_PANE#%}-$$"; exec ${quoteForShell(config.claudeCommand)}${settingsArg}${extraArgs}${selectionArgs}${sessionArgs}`;
+  const executable = input.local
+    ? localClaudeCommand(config, input.local.model, input.local.effort, input.resumeSessionId ?? input.newSessionId ?? '', Boolean(input.resumeSessionId))
+    : `${quoteForShell(config.claudeCommand)}${settingsArg}${extraArgs}${selectionArgs}${sessionArgs}`;
+  const command = `export AH_PANE="\${TMUX_PANE#%}-$$"; exec ${executable}`;
 
   const env: Record<string, string> = { AH_STATE_DIR: config.stateDir };
   if (config.windowsClaude) {

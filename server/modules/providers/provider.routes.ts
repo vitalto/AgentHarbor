@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { requireClaudeProfile } from '@/modules/providers/list/claude/claude-local.js';
 import { openCodeTerminal } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import { listPiExtensions, savePiExtensions } from '@/modules/providers/list/pi/pi-resources.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
@@ -953,6 +954,7 @@ router.post(
     if (provider === 'pi' && !await sessionsService.isPiProfile(model)) {
       throw new AppError('Choose an available Pi profile.', { code: 'PI_PROFILE_REQUIRED', statusCode: 400 });
     }
+    if (provider === 'claude' && model?.startsWith('local:')) await requireClaudeProfile(model);
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage, { trustFolder, model });
     res.status(201).json(createApiSuccessResponse(result));
   }),

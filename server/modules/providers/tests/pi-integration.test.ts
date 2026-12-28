@@ -7,11 +7,25 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { piCatalog, piSessionFile } from '@/modules/providers/list/pi/pi-bridge.js';
+import { localClaudeCatalog } from '@/modules/providers/list/claude/claude-local.js';
 import { piSynchronizer } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
 import { piTerminal } from '@/modules/providers/list/pi/pi-terminal.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { tmuxService } from '@/modules/tmux/index.js';
+
+test('Claude lists the available launch profiles independently of Pi and pins profiles sharing an alias', () => {
+  const profile = { id: 'Agent', model: 'qwen4', context: 262144, slots: 2, lan: false, available: true, quantization: 'STQ 4 bpw' };
+  const options = localClaudeCatalog({
+    codex: true,
+    profiles: [profile, { ...profile, id: 'QwenStq4', slots: 1 }, { ...profile, id: 'Missing', available: false }],
+  });
+  assert.deepEqual(options.map(option => option.value), ['local:Agent', 'local:QwenStq4']);
+  assert.match(options[0].label, /STQ 4 bpw/);
+  assert.match(options[0].description ?? '', /262,144.*2 slots/);
+  assert.equal(options[0].localProfile?.codex, true);
+  assert.equal(options[0].localProfile?.slots, 2);
+});
 
 test('Pi catalog follows launcher profiles and defaults to Agent when available', () => {
   const inventory = { profiles: ['Fast', 'NewProfile'].map(id => ({ id, model: id, context: 32768, slots: 1, lan: false, available: true })), contextMode: false, installed: true, busy: false };

@@ -410,7 +410,8 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildSessionNameFromMessage(initialMessage);
-    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, provider === 'pi' ? options.model : undefined);
+    const model = provider === 'pi' || (provider === 'claude' && options.model?.startsWith('local:')) ? options.model : undefined;
+    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, model);
     if (provider === 'claude' && options.trustFolder) {
       trustFolderOnNextStart(sessionId);
     }
@@ -1039,6 +1040,10 @@ export const sessionsService = {
       undefined,
       pane.transcriptPath,
     );
+    if (current.model?.startsWith('local:')) {
+      sessionsDb.setSessionModel(newSessionId, current.model);
+      if (current.effort) sessionsDb.setSessionEffort(newSessionId, current.effort);
+    }
     await broadcastSessionUpserted(newSessionId);
     return { sessionId: newSessionId };
   },

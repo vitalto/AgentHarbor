@@ -380,8 +380,9 @@ function ChatInterface({
   // Lets other modules (the quick settings Commands tab) hand text to the
   // composer: append it after a separating space, then focus the textarea with
   // the caret at the end once React has rendered the new value.
-  const insertComposerText = useCallback((text: string) => {
+  const insertComposerText = useCallback((text: string, prefix = false) => {
     setInput((previous) => {
+      if (prefix) return text + previous;
       const separator = previous && !/\s$/.test(previous) ? ' ' : '';
       return `${previous}${separator}${text}`;
     });
@@ -397,6 +398,7 @@ function ChatInterface({
   }, [setInput, textareaRef]);
 
   usePaletteOpsRegister({ insertComposerText });
+  const selectedModel = providerModelCatalog[provider]?.OPTIONS.find(option => option.value === currentProviderModel);
 
   const hasTuiPrompt = Boolean(viewedTui.prompt);
   const canCancelTuiPrompt = hasTuiPrompt && !viewedTui.prompt?.codexQuestionId && !viewedTui.prompt?.openCodeDialogId;
@@ -641,15 +643,27 @@ function ChatInterface({
           tokenBudget={tokenBudget}
           onShowTokenUsage={showCostModal}
           modelControl={(
-            <ComposerModelButton
-              provider={provider}
-              lastReply={lastReply}
-              followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
-              selectedModelLabel={providerModelCatalog[provider]?.OPTIONS.find((option) => option.value === currentProviderModel)?.label ?? currentProviderModel}
-              selectedEffort={currentProviderEffort}
-              catalogEffort={providerModelCatalog[provider]?.OPTIONS.find(option => option.value === currentProviderModel)?.effort?.default}
-              onClick={showModelsModal}
-            />
+            <>
+              <ComposerModelButton
+                provider={provider}
+                lastReply={lastReply}
+                followsClaudeModel={currentProviderModel === (providerModelCatalog[provider]?.DEFAULT ?? 'default')}
+                selectedModelLabel={selectedModel?.label ?? currentProviderModel}
+                selectedEffort={currentProviderEffort}
+                catalogEffort={selectedModel?.effort?.default}
+                onClick={showModelsModal}
+              />
+              {provider === 'claude' && selectedModel?.localProfile?.codex && !input.trimStart().startsWith('/') && (
+                <button
+                  type="button"
+                  title="Delegate this request to ChatGPT through Codex"
+                  className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => insertComposerText('/codex:rescue --wait ', true)}
+                >
+                  ChatGPT
+                </button>
+              )}
+            </>
           )}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}

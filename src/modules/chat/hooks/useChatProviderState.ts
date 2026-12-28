@@ -287,6 +287,10 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
     def: ProviderModelsDefinition,
   ): string => {
     const stored = localStorage.getItem(storageKey);
+    if (storageKey === 'claude-model') {
+      if (stored?.startsWith('local:')) return stored;
+      if (!stored && def.OPTIONS.some(option => option.value === 'local:Agent')) return 'local:Agent';
+    }
     if (storageKey === 'opencode-model' && (stored ?? current) === 'default') return 'default';
     if (def.PARTIAL) return stored || current || def.DEFAULT;
     if (stored && def.OPTIONS.some((o) => o.value === stored)) {
@@ -570,7 +574,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
     sessionId?: string | null,
   ) => {
     const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    if (!normalizedSessionId || (targetProvider !== 'pi' && targetProvider !== 'opencode')) setStoredProviderModel(targetProvider, model);
+    if (!normalizedSessionId) setStoredProviderModel(targetProvider, model);
     if (!normalizedSessionId) {
       return { scope: 'default' as const, model };
     }
@@ -593,7 +597,7 @@ export function useChatProviderState({ selectedSession, selectedProject, isActiv
       throw new Error(body.error?.message ?? 'Unable to change the active model for this session.');
     }
 
-    if (targetProvider === 'opencode') setStoredProviderModel(targetProvider, model);
+    if (targetProvider !== 'pi') setStoredProviderModel(targetProvider, model);
     const storedModel = body.data?.model?.trim() || model;
     if (
       sessionModelMutationIdRef.current === mutationId

@@ -20,7 +20,7 @@ import type {
   ProviderPermissionDecision,
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
-import { createNormalizedMessage, parseIncomingJsonObject } from '@/shared/utils.js';
+import { AppError, createNormalizedMessage, parseIncomingJsonObject } from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -538,49 +538,49 @@ async function dispatchRun(
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
-  // Record what this turn runs with so reopening the session later restores the
-  // same model and reasoning effort, and so the resume path has a
-  // session-scoped model answer to use.
-  if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
-    providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
-  }
-  if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
-    providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
-  }
-
-  const verifiedAttachments = readVerifiedAttachments(clientOptions);
-
-  // The provider runtimes receive the stable app session id. When their
-  // CLI/SDK needs the provider-native id for resume, they resolve it from the
-  // session row themselves (sessionsService.resolveProviderSessionId).
-  // Brand-new sessions have no provider id yet, so the runtime starts fresh
-  // and announces one, which the gateway writer captures and maps back to the
-  // app session id.
-  const runtimeOptions: AnyRecord = {
-    ...clientOptions,
-    ...extraRuntimeOptions,
-    clientMessageId: data.clientMessageId,
-    onInputSubmitted: () => {
-      if (provider === 'opencode' && typeof data.clientMessageId === 'string') {
-        for (const waiting of openCodePendingIds.get(JSON.stringify([sessionId, data.clientMessageId]))?.viewers ?? []) {
-          if (waiting.readyState === WS_OPEN_STATE) run.writer.updateWebSocket(waiting);
-        }
-      }
-      acknowledgeSubmittedInput(run, data.clientMessageId);
-      extraRuntimeOptions.notifyOpenCodeReceipt?.();
-    },
-    // Attachments are re-validated server-side: only direct children of the
-    // global upload store may reach provider runtimes or their file tools.
-    attachments: verifiedAttachments.all,
-    images: verifiedAttachments.images,
-    files: verifiedAttachments.files,
-    sessionId,
-    cwd: clientOptions.cwd ?? session.project_path ?? undefined,
-    projectPath: session.project_path ?? clientOptions.projectPath,
-  };
-
   let failure: string | null = null;
   try {
+    // Record what this turn runs with so reopening the session later restores the
+    // same model and reasoning effort, and so the resume path has a
+    // session-scoped model answer to use.
+    if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
+      providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
+    }
+    if (provider !== 'opencode' && provider !== 'pi' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
+      providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
+    }
+
+    const verifiedAttachments = readVerifiedAttachments(clientOptions);
+
+    // The provider runtimes receive the stable app session id. When their
+    // CLI/SDK needs the provider-native id for resume, they resolve it from the
+    // session row themselves (sessionsService.resolveProviderSessionId).
+    // Brand-new sessions have no provider id yet, so the runtime starts fresh
+    // and announces one, which the gateway writer captures and maps back to the
+    // app session id.
+    const runtimeOptions: AnyRecord = {
+      ...clientOptions,
+      ...extraRuntimeOptions,
+      clientMessageId: data.clientMessageId,
+      onInputSubmitted: () => {
+        if (provider === 'opencode' && typeof data.clientMessageId === 'string') {
+          for (const waiting of openCodePendingIds.get(JSON.stringify([sessionId, data.clientMessageId]))?.viewers ?? []) {
+            if (waiting.readyState === WS_OPEN_STATE) run.writer.updateWebSocket(waiting);
+          }
+        }
+        acknowledgeSubmittedInput(run, data.clientMessageId);
+        extraRuntimeOptions.notifyOpenCodeReceipt?.();
+      },
+      // Attachments are re-validated server-side: only direct children of the
+      // global upload store may reach provider runtimes or their file tools.
+      attachments: verifiedAttachments.all,
+      images: verifiedAttachments.images,
+      files: verifiedAttachments.files,
+      sessionId,
+      cwd: clientOptions.cwd ?? session.project_path ?? undefined,
+      projectPath: session.project_path ?? clientOptions.projectPath,
+    };
+
     // Runs only now that the session is reserved, because an edit rewinds the
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
@@ -590,6 +590,9 @@ async function dispatchRun(
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
+    if (error instanceof AppError && error.code === 'CLAUDE_PROFILE_LOCKED') {
+      run.writer.send(createNormalizedMessage({ kind: 'error', content: failure, sessionId, provider }));
+    }
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
   } finally {
     // Safety net: a runtime that crashed (or resolved) without emitting its

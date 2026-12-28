@@ -140,7 +140,7 @@ export default function ModelGroupList({
                         <Badge className="h-4 shrink-0 rounded-full px-1.5 text-[8px]">Custom</Badge>
                       )}
                     </div>
-                    {group.provider === 'pi' && model.description && (
+                    {model.localProfile && model.description && (
                       <div className="whitespace-normal text-xs text-muted-foreground">{model.description}</div>
                     )}
                     {model.isCustom && model.label !== model.value && (

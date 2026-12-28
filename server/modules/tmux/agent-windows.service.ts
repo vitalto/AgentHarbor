@@ -5,9 +5,10 @@ import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { recoverSessionTranscript } from '@/shared/index.js';
-import { getAgentConfig, isClaudeUserHome } from '@/modules/tmux/agent-config.js';
+import { getAgentConfig, isClaudeUserHome, isLocalClaudeModel } from '@/modules/tmux/agent-config.js';
+import { localClaudeHome } from '@/shared/utils.js';
 import { findSessionHolders, forgetWindowsProcessCache, readClaudeProcesses, type ClaudeProcess } from '@/modules/tmux/claude-status.js';
-import { buildAgentLaunch, writeHookSettings } from '@/modules/tmux/agent-launch.js';
+import { buildAgentLaunch, claudeProjectDirectory, writeHookSettings } from '@/modules/tmux/agent-launch.js';
 import {
   isModelSwitchConfirmation,
   keepUserSelectionSettings,
@@ -220,6 +221,10 @@ export async function applyAgentSelection(
 ): Promise<void> {
   const applied = await readAppliedSelection(pane.windowId);
   const wanted = normalizeSelection(requested, applied);
+  const local = isLocalClaudeModel(applied.model);
+  if (wanted.model !== applied.model && (local || isLocalClaudeModel(wanted.model))) {
+    throw new AgentWindowError('Start a new Claude Code session to change the connection or local profile.');
+  }
   const commands = selectionCommands(applied, wanted);
   if (commands.length === 0) {
     return;
@@ -235,7 +240,7 @@ export async function applyAgentSelection(
     await waitForInputReady(appSessionId, pane.paneId);
   };
   if (commands.some(rewritesUserSettings)) {
-    await keepUserSelectionSettings(path.join(getAgentConfig().claudeHome, 'settings.json'), typeCommands);
+    await keepUserSelectionSettings(path.join(local ? localClaudeHome() : getAgentConfig().claudeHome, 'settings.json'), typeCommands);
   } else {
     await typeCommands();
   }
@@ -280,24 +285,34 @@ async function launchAgentWindow(appSessionId: string): Promise<StartingWindow> 
     throw new AgentWindowError(`tmux session "${getAgentConfig().tmuxSession}" is not running.`);
   }
 
+  const local = isLocalClaudeModel(session.model);
   const config = getAgentConfig();
   let providerSessionId = session.provider_session_id;
-  const isNewConversation = !providerSessionId;
+  const cwd = toLocalPath(session.project_path ?? '', config) || process.env.HOME || '/';
+  if (local && !/^\/mnt\/[a-z]\//i.test(cwd)) {
+    throw new AgentWindowError('Local Claude Code needs a project folder on a Windows drive.');
+  }
+  let isNewConversation = !providerSessionId;
   if (providerSessionId) {
     assertNotOpenElsewhere(await findSessionHolders(providerSessionId, config));
     if (session.jsonl_path) await recoverSessionTranscript(session.jsonl_path);
+    // A failed model load can leave a reserved native id without a transcript.
+    if (local && !session.jsonl_path) {
+      const transcript = path.join(claudeProjectDirectory(cwd, localClaudeHome()), `${providerSessionId}.jsonl`);
+      isNewConversation = !(await fsp.stat(transcript).catch(() => null));
+    }
   }
   if (!providerSessionId) {
     providerSessionId = randomUUID();
     sessionsDb.assignProviderSessionId(appSessionId, providerSessionId);
   }
 
-  const cwd = toLocalPath(session.project_path ?? '', config) || process.env.HOME || '/';
   writeHookSettings(config);
   const selection = selectionLaunch(normalizeSelection(session, LAUNCH_DEFAULT_SELECTION));
   const launch = buildAgentLaunch(config, {
     ...(isNewConversation ? { newSessionId: providerSessionId } : { resumeSessionId: providerSessionId }),
     selectionArgs: selection.args,
+    ...(local && { local: selection.applied }),
   });
   const pane = await tmuxService.newWindow({
     cwd,

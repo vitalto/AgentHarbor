@@ -11,9 +11,10 @@ import { piContextWindow, piSessionFile } from '@/modules/providers/list/pi/pi-b
 import { resolvePiTranscript } from '@/modules/providers/list/pi/pi-history-store.js';
 import { latestPiUsage, piUsageSnapshot } from '@/modules/providers/list/pi/pi-usage.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { findAntigravityWindow, readAntigravityTelemetry, readAntigravityTelemetryTokenUsage, toClaudePath } from '@/modules/tmux/index.js';
+import { claudeProjectDirectory, findAntigravityWindow, isLocalClaudeModel, readAntigravityTelemetry, readAntigravityTelemetryTokenUsage } from '@/modules/tmux/index.js';
+import { claudeLocalOptions } from '@/modules/providers/list/claude/claude-local.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getClaudeConfigDir } from '@/shared/utils.js';
+import { AppError, getClaudeConfigDir, localClaudeHome } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -324,8 +325,8 @@ export function createProviderTokenUsageService(
         }
 
         // Claude names the directory after the cwd it saw, which may be the Windows form of the stored path.
-        const encodedProjectPath = toClaudePath(session.project_path).replace(/[^a-zA-Z0-9-]/g, '-');
-        const projectDirectory = path.join(dependencies.getClaudeConfigDir(), 'projects', encodedProjectPath);
+        const home = isLocalClaudeModel(session.model) ? localClaudeHome() : dependencies.getClaudeConfigDir();
+        const projectDirectory = claudeProjectDirectory(session.project_path, home);
         sessionFilePath = path.join(projectDirectory, `${providerSessionId}.jsonl`);
 
         const relativePath = path.relative(path.resolve(projectDirectory), path.resolve(sessionFilePath));
@@ -355,6 +356,11 @@ export function createProviderTokenUsageService(
       }
       if (!claudeEntriesHaveUsage(entries) && !tail.isComplete) {
         entries = parseUsageEntries(await dependencies.readTextFile(sessionFilePath));
+      }
+      if (isLocalClaudeModel(session.model)) {
+        const option = (await claudeLocalOptions()).find(item => item.value === session.model);
+        const usage = summarizeClaudeTokenUsage(entries, String(option?.localProfile?.context));
+        return { ...usage, total: option?.localProfile?.context ?? 0 };
       }
       return summarizeClaudeTokenUsage(entries, dependencies.getClaudeContextWindow());
     },

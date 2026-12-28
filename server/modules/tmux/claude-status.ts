@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { getAgentConfig, type AgentConfig } from '@/modules/tmux/agent-config.js';
+import { claudeHomes, getAgentConfig, type AgentConfig } from '@/modules/tmux/agent-config.js';
 import { runWindowsPowerShell } from '@/modules/tmux/windows-powershell.js';
 
 /** `waiting` = the TUI shows a permission/question menu and blocks on the user. */
@@ -152,17 +152,14 @@ export async function findSessionHolders(providerSessionId: string, config: Agen
 
 /** Every live Claude process with a status file; files left behind by crashed processes are skipped. */
 export async function readClaudeProcesses(config: AgentConfig = getAgentConfig()): Promise<ClaudeProcess[]> {
-  const directory = path.join(config.claudeHome, 'sessions');
-  let names: string[];
-  try {
-    names = (await fsp.readdir(directory)).filter((name) => name.endsWith('.json')).slice(0, MAX_STATUS_FILES);
-  } catch {
-    return [];
-  }
-
-  const records = await Promise.all(names.map(async (name) => {
+  const files = (await Promise.all(claudeHomes(config).map(async home => {
+    const directory = path.join(home, 'sessions');
+    const names = await fsp.readdir(directory).catch(() => []);
+    return names.filter(name => name.endsWith('.json')).slice(0, MAX_STATUS_FILES).map(name => path.join(directory, name));
+  }))).flat();
+  const records = await Promise.all(files.map(async (file) => {
     try {
-      return JSON.parse(await fsp.readFile(path.join(directory, name), 'utf8')) as Record<string, unknown>;
+      return JSON.parse(await fsp.readFile(file, 'utf8')) as Record<string, unknown>;
     } catch {
       return null;
     }

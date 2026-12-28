@@ -27,7 +27,7 @@ import { LLM_PROVIDER_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
-  { id: "claude", name: "Anthropic" },
+  { id: "claude", name: "Claude Code · Anthropic" },
   { id: "codex", name: "OpenAI Codex" },
   { id: "opencode", name: LLM_PROVIDER_NAMES.opencode },
   { id: "antigravity", name: "Google Antigravity" },
@@ -108,17 +108,24 @@ export default function ProviderSelectionEmptyState({
 
   /** One collapsible branch per provider, in the order the picker lists them. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => PROVIDER_META.map((meta) => ({
-      key: meta.id,
-      provider: meta.id,
-      name: meta.name,
-      models: meta.id === 'opencode'
-        ? [
-            { value: 'default', label: t('providerSelection.openCodeDefault', { defaultValue: 'Use OpenCode default' }) },
-            ...(providerModelCatalog.opencode?.OPTIONS ?? []),
-          ]
-        : providerModelCatalog[meta.id]?.OPTIONS ?? [],
-    })),
+    () => PROVIDER_META.flatMap<ModelGroup>((meta) => {
+      const options = providerModelCatalog[meta.id]?.OPTIONS ?? [];
+      if (meta.id === 'claude') {
+        const local = options.filter(option => option.localProfile);
+        return [
+          ...(local.length ? [{ key: 'claude-local', provider: meta.id, name: 'Claude Code · Local', models: local }] : []),
+          { key: meta.id, provider: meta.id, name: meta.name, models: options.filter(option => !option.localProfile) },
+        ];
+      }
+      return [{
+        key: meta.id,
+        provider: meta.id,
+        name: meta.name,
+        models: meta.id === 'opencode'
+          ? [{ value: 'default', label: t('providerSelection.openCodeDefault', { defaultValue: 'Use OpenCode default' }) }, ...options]
+          : options,
+      }];
+    }),
     [providerModelCatalog, t],
   );
 
@@ -181,7 +188,7 @@ export default function ProviderSelectionEmptyState({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
                       <span className="text-xs font-semibold text-foreground">
-                        {LLM_PROVIDER_NAMES[provider]}
+                        {provider === 'claude' ? 'Claude Code' : LLM_PROVIDER_NAMES[provider]}
                       </span>
                       <span className="text-xs text-muted-foreground">·</span>
                       <span className="truncate text-xs text-foreground">

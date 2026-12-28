@@ -10,7 +10,7 @@ const HELP = `Usage: ah <command> [options]
 
   projects                         Registered projects
   ls [--project P] [--recent N]    Live agent windows (or the N most recent conversations)
-  new [--provider claude|codex|opencode|antigravity] [--project P] [--trust-folder] [text]
+  new [--provider claude|codex|opencode|antigravity] [--model MODEL] [--project P] [--trust-folder] [text]
                                    Start a session (project defaults to the current directory)
   new --provider pi --model PROFILE [--project P]
                                    Open a Pi terminal (PROFILE+context enables Context Mode)
@@ -170,6 +170,7 @@ const commands = {
       provider,
       projectPath: project.fullPath,
       initialMessage: content,
+      ...(provider === 'claude' && values.model ? { model: values.model } : {}),
       ...(values['trust-folder'] ? { trustFolder: true } : {}),
     });
     const { delivery } = await api(config, 'POST', `/chat/sessions/${sessionId}/messages`, sendBody(content, values));

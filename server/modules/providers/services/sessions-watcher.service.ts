@@ -4,13 +4,13 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
-import { resolveOpenCodeProfile } from '@/modules/tmux/index.js';
+import { claudeHomes, getAgentConfig, resolveOpenCodeProfile } from '@/modules/tmux/index.js';
 import { piHistoryRoots } from '@/modules/providers/list/pi/pi-session-synchronizer.js';
 import { openCodeSynchronizer } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
-import { getAntigravityHome, getClaudeConfigDir, getCodexHome } from '@/shared/utils.js';
+import { getAntigravityHome, getCodexHome } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -23,10 +23,7 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     provider: 'codex',
     rootPath: path.join(getCodexHome(), 'archived_sessions'),
   },
-  {
-    provider: 'claude',
-    rootPath: path.join(getClaudeConfigDir(), 'projects'),
-  },
+  ...claudeHomes(getAgentConfig()).map(home => ({ provider: 'claude' as const, rootPath: path.join(home, 'projects') })),
   {
     provider: 'antigravity',
     rootPath: path.join(getAntigravityHome(), 'brain'),
