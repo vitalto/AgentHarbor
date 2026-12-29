@@ -86,6 +86,10 @@ function localClaudeCommand(config: AgentConfig, model: string, effort: string, 
     '-ClaudeProfile', model.slice('local:'.length), '-ClaudeSettings', toClaudePath(hookSettingsPath(config), config),
     '-ClaudeSessionId', sessionId];
   if (resume) args.push('-ClaudeResume');
+  // Forward the host's explicit permission policy without importing its model or provider flags.
+  if (config.claudeArgs.split(/\s+/).includes('--dangerously-skip-permissions')) {
+    args.push('-ClaudeBypassPermissions');
+  }
   if (['low', 'medium', 'high'].includes(effort)) args.push('-ClaudeEffort', effort);
   return args.map(quoteForShell).join(' ');
 }

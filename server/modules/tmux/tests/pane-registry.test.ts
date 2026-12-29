@@ -104,19 +104,25 @@ test('launch command registers the pane through the hook', async (t) => {
   assert.match(chosen.command, / '--model' 'sonnet\[1m\]' '--effort' 'max' --resume 'abc'$/);
 });
 
-test('local Claude resumes with the pinned profile and excludes cloud launch arguments', async (t) => {
+test('local Claude resumes with the pinned profile and the configured bypass mode only', async (t) => {
   const { config, cleanup } = await setup([]);
   t.after(cleanup);
-  const launch = buildAgentLaunch({ ...config, claudeArgs: '--dangerously-skip-permissions' }, {
+  const launch = buildAgentLaunch({ ...config, claudeArgs: '--dangerously-skip-permissions --model opus' }, {
     resumeSessionId: 'native-id',
     local: { model: 'local:QwenStq4', effort: 'high' },
     selectionArgs: ['--model', 'local:QwenStq4'],
   });
   assert.match(launch.command, /'-ClaudeProfile' 'QwenStq4'/);
   assert.match(launch.command, /'-ClaudeSessionId' 'native-id' '-ClaudeResume'/);
+  assert.match(launch.command, /'-ClaudeBypassPermissions'/);
   assert.doesNotMatch(launch.command, /dangerously-skip-permissions|--model|claude\.exe/);
   const gpt = buildAgentLaunch(config, { newSessionId: 'native-id', local: { model: 'local:ChatGPT-gpt-6.3-astra', effort: 'high' } });
   assert.match(gpt.command, /'-ClaudeProfile' 'ChatGPT-gpt-6\.3-astra'/);
+  assert.doesNotMatch(gpt.command, /-ClaudeBypassPermissions/);
+  const withBypass = buildAgentLaunch({ ...config, claudeArgs: '--dangerously-skip-permissions' }, {
+    newSessionId: 'native-id', local: { model: 'local:ChatGPT-gpt-6.3-astra', effort: 'high' },
+  });
+  assert.match(withBypass.command, /'-ClaudeBypassPermissions'/);
   assert.throws(() => buildAgentLaunch(config, { local: { model: 'local:../other', effort: 'high' } }));
 });
 
