@@ -145,11 +145,15 @@ function pickerMatches(rows: string[], task: OpenCodeBackgroundTask, allowEmpty 
 
 /** Providers, chat and Terminal share these tmux operations. An isolated instance can rediscover existing tagged panes. */
 export function createOpenCodeWindows(options: {
-  tmux?: TmuxService; stateDir?: string; resolveProfile?: typeof resolveOpenCodeProfile;
+  tmux?: TmuxService; stateDir?: string; resolveProfile?: typeof resolveOpenCodeProfile; observerTimeoutMs?: number;
 } = {}) {
   const tmux = options.tmux ?? tmuxService;
   const stateRoot = () => path.resolve(options.stateDir ?? readAgentConfig().stateDir, 'opencode-tui');
   const resolveProfile = options.resolveProfile ?? resolveOpenCodeProfile;
+  // The Windows TUI observer and the WSL server exchange files across DrvFs, which can
+  // stall for a few seconds while the host or a pane is busy. A short deadline turns
+  // those transient stalls into false "observer is unavailable" failures.
+  const observerTimeoutMs = options.observerTimeoutMs ?? 10_000;
   const opening = new Map<string, { cwd: Promise<string>; sessionId: string | null; result: Promise<Holder> }>();
   const controlling = new Set<string>();
   const dir = (h: Holder) => {
@@ -173,7 +177,7 @@ export function createOpenCodeWindows(options: {
     // A new sample after this request distinguishes a live editor from a stale but recent snapshot.
     const nonce = model === undefined ? randomUUID() : JSON.stringify([randomUUID(), model]);
     await fs.writeFile(path.join(dir(h), 'request'), nonce);
-    const end = Date.now() + 2500;
+    const end = Date.now() + observerTimeoutMs;
     do {
       const s = await snapshot(h);
       if (s?.challenge === nonce) return s;

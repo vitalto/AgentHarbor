@@ -10,7 +10,7 @@ import type { OpenCodeRuntimeSnapshot } from '@/shared/types.js';
 import { createOpenCodeWindows } from '../opencode-windows.service.js';
 import { createTmuxService } from '../tmux.service.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, options: { observerTimeoutMs?: number } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-open-live-'));
   const cwd = fs.realpathSync(root);
   const generation = randomUUID();
@@ -31,9 +31,10 @@ function fixture(t: TestContext) {
   const write = () => fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({ ...state, at: Date.now() }));
   write();
   let enabled = true;
+  let pausedUntil = 0;
   const samples = new Set<string>();
   const timer = setInterval(() => {
-    if (!enabled) return;
+    if (!enabled || Date.now() < pausedUntil) return;
     const nonce = fs.readFileSync(request, 'utf8');
     if (!nonce || samples.has(nonce)) return;
     samples.add(nonce);
@@ -44,8 +45,9 @@ function fixture(t: TestContext) {
   const tmux = createTmuxService({ socketName: 'unused' });
   t.mock.method(tmux, 'listPanes', async () => [pane]);
   t.mock.method(tmux, 'readWindowOption', async () => tag);
-  const service = createOpenCodeWindows({ tmux, stateDir: root });
-  return { service, nativeId, cwd, tmux, pane, state, dir, samples, stop: () => { enabled = false; }, write };
+  const service = createOpenCodeWindows({ tmux, stateDir: root, ...options });
+  return { service, nativeId, cwd, tmux, pane, state, dir, samples, stop: () => { enabled = false; },
+    pause: (ms: number) => { pausedUntil = Date.now() + ms; }, write };
 }
 
 const emptyDraft = createHash('sha256').update('').digest('hex');
@@ -133,12 +135,19 @@ for (const exactFirst of [true, false]) {
 }
 
 test('stopped observer cannot supply current idle state to find, ensure or observe', async t => {
-  const f = fixture(t);
+  const f = fixture(t, { observerTimeoutMs: 400 });
   const target = { appId: 'one', cwd: f.cwd, sessionId: f.nativeId };
   const h = await f.service.ensure(target);
   f.stop();
   await Promise.all([f.service.ensure(target), f.service.find(target), f.service.observe(h)]
     .map(result => assert.rejects(result, /observer.*unavailable/i)));
+});
+
+test('a missing observer response can recover from a multi-second pause without failing', async t => {
+  const f = fixture(t);
+  const h = await f.service.ensure({ appId: 'one', cwd: f.cwd, sessionId: f.nativeId });
+  f.pause(2800);
+  assert.equal((await f.service.observe(h)).activity, 'idle');
 });
 
 test('simultaneous subscribers coalesce a live sample and see current activity', async t => {
